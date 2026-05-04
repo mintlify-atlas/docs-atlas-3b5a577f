@@ -1,0 +1,100 @@
+---
+title: "What is Kubo? The Go Implementation of IPFS Explained"
+description: "Kubo is the first and most widely deployed IPFS implementation. Run a full node with a CLI, HTTP RPC API, HTTP Gateway, Bitswap, and DHT."
+keywords: ["kubo", "ipfs", "go", "node", "decentralized", "content-addressing", "bitswap", "dht", "gateway"]
+---
+
+Kubo is the original implementation of IPFS, written in Go and maintained by the [Shipyard](https://ipshipyard.com/) team. It is the most widely deployed IPFS implementation in production today. Kubo takes an opinionated approach to content-addressing that maximizes interoperability: [UnixFS](https://docs.ipfs.tech/concepts/glossary/#unixfs) for files and directories, [HTTP Gateways](https://docs.ipfs.tech/concepts/glossary/#gateway) for web browsers, and [Bitswap](https://docs.ipfs.tech/concepts/glossary/#bitswap) for verifiable data transfer.
+
+## What is IPFS?
+
+IPFS (InterPlanetary File System) is a peer-to-peer protocol and network for storing and sharing data using content-addressing. Instead of locating files by server address (like HTTP), IPFS identifies content by a cryptographic hash called a [CID (Content Identifier)](https://docs.ipfs.tech/concepts/glossary/#cid). Anyone with the CID can retrieve the exact content from any node that has it — regardless of where it is hosted.
+
+Content-addressed data is:
+
+- **Verifiable** — the CID is derived from the content itself, so you can confirm you got exactly what you requested.
+- **Deduplicatable** — identical data always has the same CID, so it is stored only once across the network.
+- **Location-independent** — content can be fetched from any peer that has it, not just a specific server.
+
+## How Kubo fits into the ecosystem
+
+Kubo is one of several IPFS implementations, each targeting different environments. Kubo is the reference implementation and the most feature-complete. It runs as a long-lived daemon process, exposes a local HTTP RPC API, and participates fully in the IPFS network via libp2p.
+
+Most IPFS protocol logic lives in [Boxo](https://github.com/ipfs/boxo), the IPFS Go SDK. Kubo wires Boxo together and exposes it through a CLI and HTTP API. When you run `ipfs daemon`, you get a node that simultaneously acts as a client, server, and peer in the IPFS network.
+
+<Note>
+  If you are building browser-based or JavaScript applications, consider [Helia](https://github.com/ipfs/helia), the JavaScript implementation of IPFS. For a full list of IPFS implementations, see the [IPFS implementations directory](https://docs.ipfs.tech/concepts/ipfs-implementations/).
+</Note>
+
+## Key features
+
+Kubo provides the following capabilities out of the box:
+
+**Network participation**
+
+- Runs an IPFS node as a network service with local peer discovery via [mDNS](https://github.com/libp2p/specs/blob/master/discovery/mdns.md) (LAN) and global routing via the [Amino DHT](https://docs.ipfs.tech/concepts/glossary/#dht) (WAN).
+- Connects to peers using [libp2p](https://libp2p.io/), a modular networking stack.
+
+**Command-line interface**
+
+- Full-featured `ipfs` CLI for adding, retrieving, and managing content. Run `ipfs --help` to see all available commands, or see the [CLI reference](/reference/cli-overview).
+
+**HTTP RPC API**
+
+- Controls the daemon programmatically at `http://127.0.0.1:5001/api/v0/`. Any application running locally can use this API to add content, resolve names, manage pins, and more. See the [HTTP RPC API reference](/reference/rpc-api).
+
+**HTTP Gateway**
+
+- Serves IPFS content to web browsers over HTTP at `http://127.0.0.1:8080`. Supports path (`/ipfs/<cid>`), subdomain, and [trustless gateway](https://docs.ipfs.tech/reference/http/gateway/#trustless-verifiable-retrieval) modes. See the [gateway guide](/guides/gateway).
+
+**Bitswap data exchange**
+
+- Uses the [Bitswap](https://docs.ipfs.tech/concepts/glossary/#bitswap) protocol to exchange blocks with other peers. Kubo requests blocks it needs from connected peers and serves blocks it has to peers that request them.
+
+**Distributed Hash Table**
+
+- Participates in the Amino DHT to advertise and discover content providers. When you add a file, Kubo announces to the DHT that it can provide that CID. Other nodes use the DHT to find providers for CIDs they want.
+
+**Additional features**
+
+- [WebUI](https://github.com/ipfs/ipfs-webui/#readme) — a browser-based dashboard for node management at `http://127.0.0.1:5001/webui`.
+- [HTTP Routing V1](https://specs.ipfs.tech/routing/http-routing-v1/) — client and server for [delegated routing](/guides/delegated-routing) (offloads DHT queries to an external router).
+- [FUSE mounts](/guides/fuse-mounts) — mount `/ipfs`, `/ipns`, and `/mfs` as local filesystems (experimental).
+- [Content blocking](/guides/content-blocking) — denylist support for public node operators.
+
+## System requirements
+
+Kubo runs on Linux, macOS, and Windows (64-bit).
+
+| Requirement | Minimum | Recommended |
+|-------------|---------|-------------|
+| RAM | 2 GB | 6 GB or more |
+| CPU cores | 1 | 2 or more |
+| Architecture | 64-bit | 64-bit |
+
+<Warning>
+  Systems with less than 6 GB of RAM may experience instability, frequent out-of-memory errors, and missed content announcements (reprovider window). Larger pinsets require additional memory: approximately 1 GiB of RAM per 20 million pinned items for DHT reproviding. Running Kubo on underprovisioned hardware is at your own risk.
+</Warning>
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Install Kubo" icon="download" href="/install">
+    Install from a prebuilt binary, Docker, or a package manager on Linux, macOS, or Windows.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Initialize your node, add your first file, and retrieve it by CID in under 5 minutes.
+  </Card>
+  <Card title="Core concepts" icon="book" href="/concepts/content-addressing">
+    Understand content-addressing, CIDs, and how the IPFS network works.
+  </Card>
+  <Card title="HTTP Gateway" icon="globe" href="/guides/gateway">
+    Serve IPFS content to web browsers using Kubo's built-in HTTP Gateway.
+  </Card>
+  <Card title="HTTP RPC API" icon="code" href="/reference/rpc-api">
+    Control your node programmatically via the local HTTP RPC API.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Tune networking, storage, gateway behavior, and more via `~/.ipfs/config`.
+  </Card>
+</CardGroup>

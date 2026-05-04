@@ -1,0 +1,197 @@
+---
+title: "HTTP Gateway API paths and response formats"
+description: "Reference for Kubo's HTTP Gateway: path and subdomain gateway URLs, Accept headers, query parameters, CAR/raw/IPNS content types, and trustless retrieval."
+keywords: ["kubo", "gateway", "http gateway", "ipfs gateway", "car", "trustless gateway", "ipns", "dnslink"]
+---
+
+Kubo's HTTP Gateway lets browsers and standard HTTP clients fetch IPFS content without needing a local node. It maps IPFS and IPNS paths onto familiar HTTP URLs and supports negotiated response formats — from rendered HTML directories to raw blocks and verifiable CAR archives. The gateway follows the [IPFS Gateway Specifications](https://specs.ipfs.tech/http-gateways/) and is tested with the [Gateway Conformance Test Suite](https://github.com/ipfs/gateway-conformance).
+
+## Gateway modes
+
+Kubo runs two gateway modes simultaneously on port `8080`:
+
+<Tabs>
+  <Tab title="Path gateway">
+    The path gateway is bound to `http://127.0.0.1:8080/` and serves content under `/ipfs/<CID>` and `/ipns/<name>` paths. All responses share the same origin, which means it is **not suitable for hosting web apps** (cookies, `localStorage`, and session data are shared across all content). Use it for file downloads, scripted fetches, and trustless block retrieval.
+
+    ```
+    http://127.0.0.1:8080/ipfs/<CID>[/optional/path]
+    http://127.0.0.1:8080/ipns/<name>[/optional/path]
+    ```
+
+    Examples:
+
+    ```bash
+    # Fetch a file by CID
+    curl http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+
+    # Fetch a path inside a directory CID
+    curl http://127.0.0.1:8080/ipfs/bafybeiemxf5abjwjbikoz4mc3a3dla6ual3jsgpdr4cjr3oz3evfyavhwq/wiki/
+
+    # Resolve an IPNS name
+    curl http://127.0.0.1:8080/ipns/en.wikipedia-on-ipfs.org/wiki/
+    ```
+  </Tab>
+  <Tab title="Subdomain gateway">
+    The subdomain gateway is bound to `http://localhost:8080/` and places each content root in its own web origin. The CID or IPNS name becomes a subdomain, providing proper isolation of `localStorage`, cookies, and session data between different sites.
+
+    ```
+    http://<CID>.ipfs.localhost:8080/[optional/path]
+    http://<name>.ipns.localhost:8080/[optional/path]
+    ```
+
+    Examples:
+
+    ```
+    http://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.localhost:8080/
+    http://en-wikipedia--on--ipfs-org.ipns.localhost:8080/wiki/
+    ```
+
+    <Note>
+      Use the subdomain gateway when browsing websites, web apps, or dapps in a browser. It is the only gateway mode that provides proper [same-origin isolation](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
+    </Note>
+
+    IPNS names containing dots are encoded using the [inlining scheme](https://specs.ipfs.tech/http-gateways/subdomain-gateway/#host-request-header) where dots become double dashes: `en.wikipedia-on-ipfs.org` becomes `en-wikipedia--on--ipfs-org`.
+  </Tab>
+</Tabs>
+
+## Response format negotiation
+
+The gateway selects a response format based on the `Accept` request header or the `?format=` query parameter. When neither is set, the gateway returns a deserialized response: file contents for UnixFS files, an HTML listing for directories, and so on.
+
+### Supported content types
+
+<AccordionGroup>
+  <Accordion title="application/vnd.ipld.raw — single raw block">
+    Returns the raw bytes of a single IPLD block without deserialization. Equivalent to `ipfs block get`. Useful for fetching blocks with custom encodings or when you want to verify block integrity on the client.
+
+    ```bash
+    curl -H "Accept: application/vnd.ipld.raw" \
+      http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+    ```
+
+    Also available via query parameter:
+
+    ```bash
+    curl "http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi?format=raw"
+    ```
+  </Accordion>
+  <Accordion title="application/vnd.ipld.car — DAG as CAR archive">
+    Returns a [CAR (Content Addressed Archive)](https://ipld.io/specs/transport/car/) stream containing a DAG or a subset of it. Equivalent to `ipfs dag export`. CAR files are self-describing and can be verified without trusting the gateway.
+
+    The `dag-scope` parameter controls which blocks are included:
+
+    | Value | Blocks returned |
+    |-------|-----------------|
+    | `all` (default) | Entire DAG rooted at the CID |
+    | `entity` | Logical unit — the file or directory node and its contents |
+    | `block` | Only the single block at the requested path |
+
+    ```bash
+    # Fetch entire DAG as a CAR file
+    curl -H "Accept: application/vnd.ipld.car" \
+      "http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi?dag-scope=all" \
+      -o content.car
+
+    # Fetch only the blocks needed to represent a single file
+    curl "http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi?format=car&dag-scope=entity"
+    ```
+  </Accordion>
+  <Accordion title="application/vnd.ipfs.ipns-record — signed IPNS record">
+    Returns a cryptographically signed IPNS record in [Protobuf Serialization Format](https://specs.ipfs.tech/ipns/ipns-record/#record-serialization-format). Only valid for `/ipns/<name>` paths that use key-based IPNS names (not DNSLink). The client can verify the signature without trusting the gateway.
+
+    ```bash
+    curl -H "Accept: application/vnd.ipfs.ipns-record" \
+      "http://127.0.0.1:8080/ipns/k51qzi5uqu5dip7kq..." \
+      -o record.ipns
+    ```
+  </Accordion>
+  <Accordion title="application/json — IPLD as JSON">
+    Requests JSON-encoded output for IPLD nodes. Useful for browsing DAG structures.
+
+    ```bash
+    curl -H "Accept: application/json" \
+      "http://127.0.0.1:8080/ipfs/<dag-cbor-cid>"
+    ```
+  </Accordion>
+  <Accordion title="text/html — directory listings">
+    The default for UnixFS directories when no `Accept` header is set. Returns a browser-friendly HTML page listing directory contents. If the directory contains an `index.html`, it is served instead.
+  </Accordion>
+</AccordionGroup>
+
+## Query parameters
+
+| Parameter | Description |
+|-----------|-------------|
+| `filename=<name>` | Override the filename used by the browser's "Save As" dialog. Useful when linking directly to a CID with no meaningful path component. |
+| `download=true` | Force the browser to download the file instead of rendering it, even for types it supports (plain text, images, PDFs). |
+| `format=<type>` | Request a specific response format: `raw`, `car`, `ipns-record`, `dag-json`, `dag-cbor`. Equivalent to sending an `Accept` header. |
+| `dag-scope=<scope>` | Used with `format=car`. Controls which blocks are included: `all`, `entity`, or `block`. |
+
+Examples:
+
+```bash
+# Download with a meaningful filename
+curl "http://127.0.0.1:8080/ipfs/QmfM2r8seH2GiRaC4esTjeraXEachRt8ZsSeGaWTPLyMoG?filename=hello_world.txt"
+
+# Force download instead of browser rendering
+curl "http://127.0.0.1:8080/ipfs/QmfM2r8seH2GiRaC4esTjeraXEachRt8ZsSeGaWTPLyMoG?filename=hello_world.txt&download=true"
+```
+
+## Range requests
+
+The gateway supports the HTTP `Range` header for partial content retrieval from UnixFS files. This enables efficient seeking within large files without downloading the whole DAG.
+
+```bash
+# Fetch bytes 0–1023 of a file
+curl -H "Range: bytes=0-1023" \
+  "http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+```
+
+For CAR requests, the `entity-bytes` parameter on `dag-scope=entity` enables byte-range-aware block selection for UnixFS files per [IPIP-402](https://specs.ipfs.tech/ipips/ipip-0402/).
+
+## DNSLink resolution
+
+When a request arrives for a hostname that has a `_dnslink` TXT record in DNS, the gateway resolves it to an IPFS path. For example, if `en.wikipedia-on-ipfs.org` has a DNSLink record pointing to a CID, a request to `http://en.wikipedia-on-ipfs.org/` (when your gateway is set as a proxy or via `PublicGateways` config) serves that content.
+
+DNSLink is enabled by default. To disable it globally, set `Gateway.NoDNSLink: true` in config. To disable it for a specific public gateway, set `NoDNSLink: true` in the gateway's `PublicGateways` entry.
+
+## Trustless gateway mode
+
+A gateway running with `Gateway.DeserializedResponses: false` only serves verifiable content types (`application/vnd.ipld.raw`, `application/vnd.ipld.car`, `application/vnd.ipfs.ipns-record`). Deserialized responses (HTML, rendered files) are disabled. This mode is suitable for delegated retrieval scenarios where clients verify content themselves.
+
+<Note>
+The public gateway `https://trustless-gateway.link` operates in this mode and is provided by the IPFS Foundation as a trustless retrieval endpoint.
+</Note>
+
+```json
+{
+  "Gateway": {
+    "DeserializedResponses": false
+  }
+}
+```
+
+## Directories
+
+When the gateway serves a UnixFS directory:
+
+1. If the directory contains an `index.html` file and the path does not end in `/`, the gateway redirects to append the trailing slash, then serves `index.html`.
+2. If there is no `index.html`, the gateway generates and returns an HTML directory listing.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Gateway guide" icon="globe" href="/guides/gateway">
+    Configure path and subdomain gateways, production settings, and reverse proxy setup.
+  </Card>
+  <Card title="HTTP RPC API" icon="terminal" href="/reference/rpc-api">
+    The admin RPC API for controlling the daemon programmatically.
+  </Card>
+  <Card title="Content blocking" icon="shield" href="/guides/content-blocking">
+    Control which CIDs your gateway will serve using denylists.
+  </Card>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for all Gateway.* config options.
+  </Card>
+</CardGroup>

@@ -1,0 +1,251 @@
+---
+title: "HTTP RPC API reference for Kubo"
+description: "Reference for Kubo's HTTP RPC API at /api/v0: request format, authentication, JSON responses, and key endpoints for files, DAG, pinning, and more."
+keywords: ["kubo", "rpc api", "http api", "api/v0", "ipfs api", "rest api"]
+---
+
+Kubo exposes an HTTP RPC API at `http://127.0.0.1:5001/api/v0/` that gives programmatic access to every function of the running daemon. This is the same interface used by the `ipfs` CLI internally — any command you can run on the command line corresponds to an endpoint here. The API is intended for local use only and is bound to loopback by default.
+
+## Base URL and request format
+
+All endpoints are available under `http://127.0.0.1:5001/api/v0/`. Requests use HTTP `POST`. Arguments are passed either as URL query parameters or, for file uploads, as `multipart/form-data` request bodies. URL path parameters are passed via the `arg` query parameter and may be repeated for commands that accept multiple arguments.
+
+```bash
+# General shape of an RPC request
+curl -X POST "http://127.0.0.1:5001/api/v0/<command>?arg=<value>"
+```
+
+Responses are JSON. Long-running operations (such as `/api/v0/add` or `/api/v0/pin/ls` with streaming enabled) return newline-delimited JSON — one JSON object per line — allowing clients to process results incrementally as they arrive.
+
+## Security
+
+<Warning>
+**Never expose the RPC API to the public internet or an untrusted LAN without authentication.** The API grants admin-level access to your node, including configuration management and private key operations. By default, Kubo binds the API only to `127.0.0.1` and enforces an `Origin` check that blocks cross-origin browser requests.
+</Warning>
+
+### API.Authorizations
+
+When you need to restrict or share access to the RPC API, configure `API.Authorizations` in `~/.ipfs/config`. Each entry maps a user name to an `AuthSecret` and an `AllowedPaths` list. Once any entry is defined, all unauthenticated requests are rejected.
+
+```json
+{
+  "API": {
+    "Authorizations": {
+      "alice": {
+        "AuthSecret": "basic:alice:password123",
+        "AllowedPaths": ["/api/v0/id", "/api/v0/files"]
+      },
+      "bob": {
+        "AuthSecret": "bearer:secret-token123",
+        "AllowedPaths": ["/api/v0"]
+      }
+    }
+  }
+}
+```
+
+Supported `AuthSecret` formats:
+
+| Format | Example | Notes |
+|--------|---------|-------|
+| `bearer:<token>` | `bearer:secret-token123` | Sent in `Authorization: Bearer <token>` header |
+| `basic:<user>:<pass>` | `basic:alice:password123` | HTTP Basic Auth |
+| `basic:<base64>` | `basic:YWxpY2U6cGFzcw==` | Pre-encoded Basic Auth |
+
+Setting `AllowedPaths` to `["/api/v0"]` grants full access. Setting it to a narrower list (for example `["/api/v0/id", "/api/v0/files"]`) restricts the user to those path prefixes only. The `/api/v0/version` endpoint is always accessible regardless of configuration, to allow version compatibility checks.
+
+Pass credentials from the CLI with `--api-auth`:
+
+```bash
+ipfs id --api-auth basic:alice:password123
+```
+
+Pass a Bearer token in a `curl` request:
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer secret-token123" \
+  "http://127.0.0.1:5001/api/v0/id"
+```
+
+## Endpoints by category
+
+### Files
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/add` | Add a file or directory to IPFS. Accepts `multipart/form-data`. Returns a newline-delimited stream of JSON progress events, each with `Name`, `Hash`, and `Bytes` fields. |
+| `POST /api/v0/cat` | Read a file from IPFS and stream its contents. Pass the CID or path as `arg`. |
+| `POST /api/v0/get` | Download a file or directory as a tar archive. |
+| `POST /api/v0/ls` | List directory contents for a given path or CID. Returns JSON with an `Objects` array. |
+
+```bash
+# Add a file and get its CID
+curl -X POST \
+  -F file=@hello.txt \
+  "http://127.0.0.1:5001/api/v0/add"
+# {"Name":"hello.txt","Hash":"bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku","Size":"13"}
+
+# Stream a file's contents
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/cat?arg=bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku"
+```
+
+### DAG
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/dag/put` | Store an IPLD node. Accepts a JSON body; defaults to `dag-cbor` encoding. |
+| `POST /api/v0/dag/get` | Retrieve an IPLD node and decode it to JSON. |
+| `POST /api/v0/dag/resolve` | Resolve an IPLD path to a CID and remaining path. |
+
+```bash
+# Put a DAG-JSON node
+echo '{"hello":"world"}' | curl -X POST \
+  -F "data=@-;type=application/json" \
+  "http://127.0.0.1:5001/api/v0/dag/put?store-codec=dag-json&input-codec=dag-json"
+
+# Get it back
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/dag/get?arg=<CID>"
+```
+
+### Pin
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/pin/add` | Pin a CID to the local node so it is not garbage-collected. Use `?recursive=true` (default) for recursive pinning. |
+| `POST /api/v0/pin/rm` | Unpin a CID. Use `?recursive=true` to unpin recursively. |
+| `POST /api/v0/pin/ls` | List all pinned CIDs. Use `?type=recursive|direct|indirect|all` to filter. |
+
+```bash
+# Pin a CID recursively
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/pin/add?arg=bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi&recursive=true"
+
+# List all pinned CIDs
+curl -X POST "http://127.0.0.1:5001/api/v0/pin/ls?type=recursive"
+```
+
+### Swarm
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/swarm/peers` | List currently connected peers. Accepts `?streams=true` and `?latency=true` for additional detail. |
+| `POST /api/v0/swarm/connect` | Open a connection to a peer. Pass a multiaddr as `arg`. |
+
+```bash
+# List connected peers
+curl -X POST "http://127.0.0.1:5001/api/v0/swarm/peers"
+
+# Connect to a specific peer
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/swarm/connect?arg=/ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
+```
+
+### Key
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/key/gen` | Generate a new IPNS key. Specify `?arg=<name>&type=ed25519` to name and configure the key. |
+| `POST /api/v0/key/list` | List all local IPNS keys. |
+
+```bash
+# Generate a new ed25519 key named "blog"
+curl -X POST "http://127.0.0.1:5001/api/v0/key/gen?arg=blog&type=ed25519"
+
+# List all keys
+curl -X POST "http://127.0.0.1:5001/api/v0/key/list"
+```
+
+### Name (IPNS)
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/name/publish` | Publish an IPFS path to IPNS. Accepts `?key=<name>` to select which key to publish under. |
+| `POST /api/v0/name/resolve` | Resolve an IPNS name to an IPFS path. Use `?recursive=true` to follow chains. |
+
+```bash
+# Publish a CID to your default IPNS key
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/name/publish?arg=/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+
+# Resolve an IPNS name
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/name/resolve?arg=k51qzi5uqu5dip7kq..."
+```
+
+### Config
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/config` | Get or set a single config key. Pass the key as `arg`; add `?value=<json>` to set it. |
+| `POST /api/v0/config/show` | Return the entire config file as JSON. |
+
+```bash
+# Read a config value
+curl -X POST "http://127.0.0.1:5001/api/v0/config?arg=Addresses.API"
+
+# Set a config value
+curl -X POST \
+  "http://127.0.0.1:5001/api/v0/config?arg=Datastore.StorageMax&value=%22\"10GB\"%22"
+```
+
+### Node info
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/id` | Return the node's PeerID, public key, listen addresses, agent version, and protocol version. |
+| `POST /api/v0/version` | Return the Kubo version string. Always accessible regardless of authorization config. |
+
+```bash
+curl -X POST "http://127.0.0.1:5001/api/v0/id"
+curl -X POST "http://127.0.0.1:5001/api/v0/version"
+```
+
+### Repo
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/v0/repo/gc` | Run garbage collection to remove unpinned blocks. |
+| `POST /api/v0/repo/stat` | Return repository statistics including storage size. |
+
+```bash
+# Run garbage collection
+curl -X POST "http://127.0.0.1:5001/api/v0/repo/gc"
+
+# Get repo stats
+curl -X POST "http://127.0.0.1:5001/api/v0/repo/stat"
+# {"NumObjects":1423,"RepoSize":2048576,"StorageMax":10737418240,...}
+```
+
+## Response format
+
+Successful responses return HTTP `200` with a JSON body. Errors return HTTP `500` with a JSON body containing a `Message` field:
+
+```json
+{
+  "Message": "no link named \"missing\" under bafybei...",
+  "Code": 0,
+  "Type": "error"
+}
+```
+
+Streaming endpoints (such as `/api/v0/add` and `/api/v0/pin/ls?stream=true`) return newline-delimited JSON. Each line is a complete JSON object.
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Gateway API" icon="globe" href="/reference/gateway-api">
+    HTTP Gateway paths, content types, and trustless retrieval.
+  </Card>
+  <Card title="HTTP RPC clients" icon="code" href="/reference/http-rpc-clients">
+    Official Go and JavaScript client libraries for the RPC API.
+  </Card>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for API.Authorizations and all other config options.
+  </Card>
+  <Card title="Node and daemon" icon="server" href="/concepts/node-and-daemon">
+    How the daemon, API port, and gateway port relate to each other.
+  </Card>
+</CardGroup>

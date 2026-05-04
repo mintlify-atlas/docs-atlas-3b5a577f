@@ -1,0 +1,179 @@
+---
+title: "Kubo CLI reference overview"
+description: "Complete reference for the Kubo IPFS CLI: all top-level commands by category, global flags, help system, and shell completion setup."
+---
+
+The Kubo CLI exposes every IPFS operation as a subcommand of the `ipfs` binary. Commands are organised into categories—basic file operations, data structure manipulation, network control, and tooling—so you can find what you need without consulting the full reference every time.
+
+## Getting help
+
+Every command and subcommand accepts `--help` to print its usage, flags, and examples:
+
+```bash
+ipfs --help
+ipfs add --help
+ipfs dag put --help
+```
+
+You can also run `ipfs commands` to list every available command path in a flat, machine-readable format.
+
+## Command categories
+
+### Basic commands
+
+Operations for adding, reading, downloading, and listing content.
+
+| Command | Description |
+|---------|-------------|
+| `ipfs add <path>` | Add a file or directory to IPFS |
+| `ipfs cat <ref>` | Show IPFS object data |
+| `ipfs get <ref>` | Download IPFS objects |
+| `ipfs ls <ref>` | List directory contents for UnixFS objects |
+| `ipfs refs <ref>` | List hashes of links from an object |
+
+### Data structure commands
+
+Commands for working with the Mutable File System (MFS), raw blocks, and IPLD DAGs.
+
+| Command | Description |
+|---------|-------------|
+| `ipfs files` | Interact with MFS as a Unix-like filesystem |
+| `ipfs dag` | Interact with IPLD DAG nodes |
+| `ipfs block` | Interact with raw blocks in the datastore |
+
+### Text encoding commands
+
+| Command | Description |
+|---------|-------------|
+| `ipfs cid` | Convert and discover properties of CIDs |
+| `ipfs multibase` | Encode and decode data with Multibase format |
+
+### Advanced commands
+
+| Command | Description |
+|---------|-------------|
+| `ipfs daemon` | Start the long-running IPFS daemon |
+| `ipfs shutdown` | Shut down the daemon process |
+| `ipfs resolve` | Resolve any type of content path |
+| `ipfs name` | Publish and resolve IPNS names |
+| `ipfs key` | Create and list IPNS name keypairs |
+| `ipfs pin` | Pin objects to local storage |
+| `ipfs repo` | Manipulate the IPFS repository |
+| `ipfs stats` | Various operational stats |
+| `ipfs p2p` | Libp2p stream mounting (experimental) |
+| `ipfs filestore` | Manage the filestore (experimental) |
+| `ipfs mount` | Mount an IPFS read-only mount point (experimental) |
+| `ipfs provide` | Control providing operations |
+
+### Network commands
+
+| Command | Description |
+|---------|-------------|
+| `ipfs id` | Show info about IPFS peers |
+| `ipfs bootstrap` | Add or remove bootstrap peers |
+| `ipfs swarm` | Manage connections to the p2p network |
+| `ipfs dht` | Query the DHT for values or peers |
+| `ipfs routing` | Issue routing commands |
+| `ipfs ping` | Measure the latency of a connection |
+| `ipfs bitswap` | Inspect bitswap state |
+| `ipfs pubsub` | Send and receive messages via pubsub |
+
+### Tool commands
+
+| Command | Description |
+|---------|-------------|
+| `ipfs config` | Manage configuration |
+| `ipfs version` | Show IPFS version information |
+| `ipfs diag` | Generate diagnostic reports |
+| `ipfs update` | Update Kubo to a different version |
+| `ipfs commands` | List all available commands |
+| `ipfs log` | Manage and show logs of the running daemon |
+
+## Global flags
+
+These flags can be passed to any `ipfs` command.
+
+| Flag | Description |
+|------|-------------|
+| `--api <multiaddr>` | Use a specific API instance. Defaults to `/ip4/127.0.0.1/tcp/5001` |
+| `--api-auth <secret>` | Optional RPC API authorization secret (see `API.Authorizations` in config) |
+| `--repo-dir <path>` | Path to the repository directory to use |
+| `--config-file <path>` | Path to the configuration file to use |
+| `--debug` / `-D` | Operate in debug mode |
+| `--offline` | Run the command offline (no network requests) |
+| `--encoding <enc>` / `--enc` | Output encoding format (`json`, `xml`, `text`) |
+| `--timeout <duration>` | Set a timeout on the command (e.g., `60s`, `5m`) |
+| `--cid-base <base>` | Multibase encoding to use for CID output |
+
+<Note>
+The `--local` / `-L` flag is deprecated. Use `--offline` instead.
+</Note>
+
+## Repository path
+
+By default the Kubo repo lives at `~/.ipfs`. Override it with the `IPFS_PATH` environment variable:
+
+```bash
+export IPFS_PATH=/mnt/data/ipfsrepo
+ipfs daemon
+```
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Successful execution |
+| `1` | Failed execution |
+
+## Shell completion
+
+Generate shell completion scripts with the `ipfs commands completion` subcommand:
+
+<Tabs>
+  <Tab title="Bash">
+    ```bash
+    ipfs commands completion bash > ~/.ipfs-completion.bash
+    source ~/.ipfs-completion.bash
+
+    # To persist across sessions, add to ~/.bashrc:
+    echo 'source ~/.ipfs-completion.bash' >> ~/.bashrc
+    ```
+  </Tab>
+  <Tab title="Zsh">
+    ```bash
+    ipfs commands completion zsh > ~/.ipfs-completion.zsh
+    source ~/.ipfs-completion.zsh
+
+    # To persist across sessions, add to ~/.zshrc:
+    echo 'source ~/.ipfs-completion.zsh' >> ~/.zshrc
+    ```
+  </Tab>
+  <Tab title="Fish">
+    ```bash
+    ipfs commands completion fish > ~/.config/fish/completions/ipfs.fish
+    ```
+  </Tab>
+</Tabs>
+
+## Explore specific command references
+
+<CardGroup cols={2}>
+  <Card title="File commands" icon="file" href="/reference/cli-files">
+    `ipfs add`, `cat`, `get`, `ls`, and `refs` — add and retrieve content
+  </Card>
+  <Card title="DAG commands" icon="diagram-project" href="/reference/cli-dag">
+    `ipfs dag` — create, inspect, import, and export IPLD DAG nodes
+  </Card>
+  <Card title="Pin commands" icon="thumbtack" href="/reference/cli-pin">
+    `ipfs pin` — manage local and remote pins to protect content from GC
+  </Card>
+  <Card title="Swarm commands" icon="network-wired" href="/reference/cli-swarm">
+    `ipfs swarm` — manage peer connections and address filters
+  </Card>
+  <Card title="Config commands" icon="gear" href="/reference/cli-config">
+    `ipfs config` — read and write node configuration values and profiles
+  </Card>
+  <Card title="HTTP RPC API" icon="code" href="/reference/rpc-api">
+    Programmatic access to every command over HTTP
+  </Card>
+</CardGroup>

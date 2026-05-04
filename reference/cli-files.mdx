@@ -1,0 +1,263 @@
+---
+title: "ipfs add, cat, get, ls — file commands"
+description: "Reference for Kubo's core file commands: add content to IPFS, read it back with cat, download with get, and list directories with ls."
+---
+
+These four commands form the day-to-day interface for getting data into and out of IPFS. `ipfs add` imports local files into the node and returns a CID; `ipfs cat` streams the content back; `ipfs get` downloads it to disk; and `ipfs ls` lists the entries in a UnixFS directory. A fifth command, `ipfs refs`, walks the DAG link graph and is documented at the end of this page.
+
+## ipfs add
+
+Add a file or directory to IPFS. Returns the CID of each item added.
+
+```bash
+ipfs add [--recursive | -r] [flags] <path>...
+```
+
+By default, `ipfs add` also pins the added content (implicit `--pin=true`) and streams a progress bar to stderr.
+
+<CodeGroup>
+
+```bash single file
+ipfs add photo.jpg
+# added QmZULkCELmmk5XNf... photo.jpg
+```
+
+```bash recursive directory
+ipfs add -r ./my-project/
+# added Qm... my-project/index.html
+# added Qm... my-project/
+```
+
+```bash wrap in directory
+ipfs add -w photo.jpg
+# added Qm... photo.jpg
+# added Qm... (wrapper directory CID)
+```
+
+</CodeGroup>
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--recursive` | `-r` | false | Add directories recursively |
+| `--quiet` | `-q` | false | Write minimal output (one CID per line) |
+| `--quieter` | `-Q` | false | Write only the final root CID |
+| `--silent` | — | false | Write no output |
+| `--progress` | `-p` | true | Stream progress data |
+| `--pin` | — | true | Pin locally to protect from garbage collection |
+| `--pin-name` | — | — | Name for the created pin (requires `--pin`) |
+| `--wrap-with-directory` | `-w` | false | Wrap files in a directory object, preserving filenames |
+| `--only-hash` | `-n` | false | Chunk and hash only — do not write to disk |
+| `--cid-version` | — | `Import.CidVersion` | CID version (0 or 1) |
+| `--hash` | — | `Import.HashFunction` | Hash function (e.g. `sha2-256`, `blake3`) |
+| `--raw-leaves` | — | false (CIDv0), true (CIDv1) | Use raw blocks for leaf nodes |
+| `--chunker` / `-s` | — | `Import.UnixFSChunker` | Chunking algorithm: `size-262144`, `rabin-min-avg-max`, or `buzhash` |
+| `--trickle` | `-t` | false | Use trickle-DAG layout instead of balanced |
+| `--to-files` | — | — | Create a reference in the MFS (Files API) at the given path |
+| `--empty-dirs` / `-E` | — | `Import.IncludeEmptyDirs` | Include empty directories |
+| `--dereference-symlinks` | — | false | Resolve symlinks to their target content |
+| `--fast-provide-root` | — | `Import.FastProvideRoot` | Immediately announce root CID to the DHT |
+| `--fast-provide-dag` | — | `Import.FastProvideDAG` | Walk and announce the full DAG to the DHT |
+| `--fast-provide-wait` | — | `Import.FastProvideWait` | Block until the DHT provide completes |
+
+<Note>
+Nearly every flag changes the resulting CID. Use `Import.*` configuration options to change the global defaults and ensure reproducible CIDs across runs.
+</Note>
+
+### MFS integration example
+
+```bash
+ipfs files mkdir -p /projects/website
+ipfs add -r ./website/ --to-files /projects/website/
+ipfs files ls /projects/website/
+```
+
+---
+
+## ipfs cat
+
+Stream the contents of an IPFS or IPNS path to stdout.
+
+```bash
+ipfs cat [--offset <int>] [--length <int>] <ipfs-path>...
+```
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--offset` | `-o` | 0 | Byte offset to begin reading from |
+| `--length` | `-l` | — | Maximum number of bytes to read |
+| `--progress` | `-p` | true | Show progress bar for large files (>8 MiB) |
+
+### Examples
+
+<CodeGroup>
+
+```bash read a file
+ipfs cat QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN
+```
+
+```bash read a slice
+# Read 512 bytes starting at byte 1024
+ipfs cat --offset=1024 --length=512 QmZULkCELmmk5XNf...
+```
+
+```bash read from IPNS
+ipfs cat /ipns/k51qzi5uqu5dh9ihj...
+```
+
+</CodeGroup>
+
+<Warning>
+`ipfs cat` only works on UnixFS file nodes. Passing a directory CID returns an error. Use `ipfs ls` to inspect directory contents first.
+</Warning>
+
+---
+
+## ipfs get
+
+Download an IPFS or IPNS object to disk.
+
+```bash
+ipfs get [--output <path> | -o] [flags] <ipfs-path>
+```
+
+By default, output is written to `./<last-path-component>` in the current directory, extracted from the tar transport format.
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--output` | `-o` | `<cid-basename>` | Path where output should be stored |
+| `--archive` | `-a` | false | Output a TAR archive (`.tar`) instead of extracted files |
+| `--compress` | `-C` | false | Compress the output with gzip |
+| `--compression-level` | `-l` | default | Gzip compression level (1–9) |
+| `--progress` | `-p` | true | Stream progress data |
+
+### Examples
+
+<CodeGroup>
+
+```bash get to current directory
+ipfs get QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN
+# Saving file(s) to QmZULkCELm...
+```
+
+```bash get to custom path
+ipfs get -o /tmp/mydata QmZULkCELmmk5XNf...
+```
+
+```bash get as tar archive
+ipfs get --archive -o mydata.tar QmZULkCELmmk5XNf...
+# Saving archive to mydata.tar
+```
+
+```bash get as compressed archive
+ipfs get --archive --compress --compression-level=6 -o mydata.tar.gz QmZULkCELmmk5XNf...
+```
+
+</CodeGroup>
+
+---
+
+## ipfs ls
+
+List the contents of a UnixFS directory.
+
+```bash
+ipfs ls [flags] <ipfs-path>...
+```
+
+Default output format: `<cid>  <size>  <name>`
+
+With `--long`, the format becomes: `<mode>  <cid>  <size>  <mtime>  <name>`
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--headers` | `-v` | false | Print column headers (Hash, Size, Name) |
+| `--resolve-type` | — | true | Resolve linked objects to determine their types |
+| `--size` | — | true | Resolve linked objects to determine their file sizes |
+| `--stream` | `-s` | false | Stream directory entries as they are discovered |
+| `--long` | `-l` | false | Long listing format: shows mode and modification time |
+
+### Examples
+
+<CodeGroup>
+
+```bash list a directory
+ipfs ls QmWWEQhcLufF3qPmabcBENiTpAC6EMq6C69T4fJVKz7yPq
+# QmZULkCELmmk5XNf... 1234 index.html
+# QmaRGe7bVmVaLmxb... 5678 style.css
+# QmWWEQhcLufF3qPm... -    assets/
+```
+
+```bash long listing with headers
+ipfs ls --long --headers QmWWEQhcLufF3qPmabcBENiTpAC6EMq6C69T4fJVKz7yPq
+# Mode       Hash                            Size  ModTime       Name
+# -rw-r--r-- QmZULkCELmmk5XNf... 1234  Jan 15 10:30  index.html
+# drwxr-xr-x QmWWEQhcLufF3qPm... -     Nov 20  2023  assets/
+```
+
+</CodeGroup>
+
+<Note>
+Mode and modification time are only present when content was added with `ipfs add --preserve-mode` or `--preserve-mtime`. Without preserved metadata, both columns display `-`.
+</Note>
+
+---
+
+## ipfs refs
+
+List the CIDs of objects reachable from a given path.
+
+```bash
+ipfs refs [flags] <ipfs-path>...
+```
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--recursive` | `-r` | false | Walk the full DAG and list all reachable CIDs |
+| `--unique` | `-u` | false | Omit duplicate CIDs |
+| `--edges` | `-e` | false | Output `<src> -> <dst>` edge format |
+| `--format` | — | `<dst>` | Format string for output (uses `<src>`, `<dst>`, `<linkname>`) |
+| `--max-depth` | — | -1 | Max depth of recursion (-1 means unlimited) |
+
+### Examples
+
+```bash
+# List direct links
+ipfs refs QmWWEQhcLufF3qPmabcBENiTpAC6EMq6C69T4fJVKz7yPq
+
+# Walk the full DAG
+ipfs refs -r QmWWEQhcLufF3qPm...
+
+# Show edges
+ipfs refs --edges QmWWEQhcLufF3qPm...
+# QmWWEQhcLufF3qPm... -> QmZULkCELmmk5XNf...
+# QmWWEQhcLufF3qPm... -> QmaRGe7bVmVaLmxb...
+```
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="CLI overview" icon="terminal" href="/reference/cli-overview">
+    Full list of all commands and global flags
+  </Card>
+  <Card title="DAG commands" icon="diagram-project" href="/reference/cli-dag">
+    Work with raw IPLD DAG nodes using `ipfs dag`
+  </Card>
+  <Card title="Content addressing" icon="fingerprint" href="/concepts/content-addressing">
+    How CIDs are computed and how UnixFS structures files and directories.
+  </Card>
+  <Card title="Pinning guide" icon="thumbtack" href="/guides/pinning">
+    How pinning protects your content from garbage collection
+  </Card>
+</CardGroup>

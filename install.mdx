@@ -1,0 +1,291 @@
+---
+title: "Install Kubo IPFS Node on Linux, macOS, and Windows"
+description: "Install the Kubo IPFS node using a prebuilt binary, Docker, a package manager, or by building from source on any major operating system."
+keywords: ["kubo", "ipfs", "install", "linux", "macos", "windows", "docker", "homebrew", "apt", "dnf", "pacman", "scoop", "binary"]
+---
+
+Kubo runs on Linux, macOS, and Windows. Choose the installation method that best fits your environment. For production deployments, prebuilt binaries or Docker are recommended. Package managers are convenient but maintained by third-party volunteers.
+
+## System requirements
+
+Before installing, confirm your system meets these requirements:
+
+| Requirement | Minimum | Recommended |
+|-------------|---------|-------------|
+| RAM | 2 GB | 6 GB or more |
+| CPU cores | 1 | 2 or more |
+| Architecture | 64-bit | 64-bit |
+| OS | Linux, macOS, Windows | Linux, macOS, Windows |
+
+<Warning>
+  Systems with less than 6 GB of RAM may experience instability and missed content announcements. Large pinsets require approximately 1 GiB of RAM per 20 million pinned items for DHT reproviding.
+</Warning>
+
+## Prebuilt binary
+
+The official prebuilt binaries are the fastest way to get started. They are published by the IPFS Project and do not require a compiler or runtime.
+
+<Tabs>
+  <Tab title="Linux">
+    Download the latest release from [dist.ipfs.tech](https://dist.ipfs.tech/#kubo), then extract and install:
+
+    ```bash
+    curl -O https://dist.ipfs.tech/kubo/v0.34.0/kubo_v0.34.0_linux-amd64.tar.gz
+    tar -xvzf kubo_v0.34.0_linux-amd64.tar.gz
+    cd kubo
+    sudo bash install.sh
+    ```
+
+    Verify the installation:
+
+    ```bash
+    ipfs version
+    ```
+
+    You should see output like:
+
+    ```
+    ipfs version 0.34.0
+    ```
+
+    <Note>
+      Replace `v0.34.0` and `linux-amd64` with the current version and your system architecture (e.g., `linux-arm64`, `linux-386`). Check [dist.ipfs.tech](https://dist.ipfs.tech/#kubo) or [GitHub Releases](https://github.com/ipfs/kubo/releases/latest) for the latest version.
+    </Note>
+  </Tab>
+  <Tab title="macOS">
+    Download the latest release from [dist.ipfs.tech](https://dist.ipfs.tech/#kubo), then extract and install:
+
+    ```bash
+    curl -O https://dist.ipfs.tech/kubo/v0.34.0/kubo_v0.34.0_darwin-amd64.tar.gz
+    tar -xvzf kubo_v0.34.0_darwin-amd64.tar.gz
+    cd kubo
+    bash install.sh
+    ```
+
+    Verify the installation:
+
+    ```bash
+    ipfs version
+    ```
+
+    <Note>
+      On Apple Silicon (M1/M2/M3), use `darwin-arm64` instead of `darwin-amd64`. Check [dist.ipfs.tech](https://dist.ipfs.tech/#kubo) for the current version.
+    </Note>
+  </Tab>
+  <Tab title="Windows">
+    Download the latest `.zip` release from [dist.ipfs.tech](https://dist.ipfs.tech/#kubo) or [GitHub Releases](https://github.com/ipfs/kubo/releases/latest).
+
+    1. Download `kubo_vX.Y.Z_windows-amd64.zip`.
+    2. Extract the archive.
+    3. Move `ipfs.exe` to a directory on your `PATH` (for example, `C:\Program Files\kubo\`).
+    4. Add that directory to your system `PATH` environment variable.
+
+    Verify the installation in PowerShell or Command Prompt:
+
+    ```
+    ipfs version
+    ```
+  </Tab>
+</Tabs>
+
+## Docker
+
+Official Kubo images are published at [hub.docker.com/r/ipfs/kubo](https://hub.docker.com/r/ipfs/kubo/).
+
+<Tabs>
+  <Tab title="Quick start">
+    Pull and run the latest stable release:
+
+    ```bash
+    docker pull ipfs/kubo:latest
+    docker run --rm -it --net=host ipfs/kubo:latest
+    ```
+
+    The `--net=host` flag gives the container access to your host network, which is required for peer discovery and DHT participation.
+  </Tab>
+  <Tab title="With persistent storage">
+    Mount a local directory as the IPFS repository so data persists between container restarts:
+
+    ```bash
+    docker run -d \
+      --name kubo \
+      --net=host \
+      -v "$HOME/.ipfs:/data/ipfs" \
+      ipfs/kubo:latest
+    ```
+  </Tab>
+  <Tab title="Specific version">
+    Pin to a specific release for reproducible deployments:
+
+    ```bash
+    docker pull ipfs/kubo:v0.34.0
+    docker run --rm -it --net=host ipfs/kubo:v0.34.0
+    ```
+  </Tab>
+</Tabs>
+
+The `latest` and `release` tags always point to the latest stable release. The `master-latest` tag tracks the `master` branch and is intended for development only. See the [Docker guide](/guides/docker) for customizing your node with configuration and init scripts.
+
+## Package managers
+
+Package managers provide a convenient way to install and update Kubo. These packages are maintained by community volunteers. The IPFS Project does not control their contents or supply chain.
+
+<Warning>
+  Community-maintained packages may lag behind the latest release. For the most secure and up-to-date installation, use the [prebuilt binary](#prebuilt-binary) or [build from source](#build-from-source).
+</Warning>
+
+<Tabs>
+  <Tab title="macOS">
+    <CodeGroup>
+
+    ```bash Homebrew
+    brew install ipfs
+    ```
+
+    ```bash MacPorts
+    sudo port install ipfs
+    ```
+
+    ```bash Nix
+    nix-env -i kubo
+    ```
+
+    </CodeGroup>
+  </Tab>
+  <Tab title="Linux">
+    <CodeGroup>
+
+    ```bash Arch Linux
+    pacman -S kubo
+    ```
+
+    ```bash Fedora (COPR)
+    dnf install kubo
+    ```
+
+    ```bash Ubuntu (PPA)
+    sudo apt install ipfs-kubo
+    ```
+
+    ```bash Nix
+    nix-env -i kubo
+    ```
+
+    ```bash Gentoo
+    emerge -a net-p2p/kubo
+    ```
+
+    ```bash openSUSE
+    zypper install kubo
+    ```
+
+    ```bash Solus
+    sudo eopkg install kubo
+    ```
+
+    ```bash Guix
+    guix install kubo
+    ```
+
+    </CodeGroup>
+
+    For a full list of supported Linux distributions and package versions, see [Repology](https://repology.org/project/kubo/versions).
+  </Tab>
+  <Tab title="Windows">
+    <CodeGroup>
+
+    ```bash Scoop
+    scoop install kubo
+    ```
+
+    </CodeGroup>
+
+    <Note>
+      Chocolatey support was removed in [#9341](https://github.com/ipfs/kubo/issues/9341). Use Scoop or the prebuilt binary instead.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Build from source
+
+Building from source gives you the most control and lets you build from any commit. You need [Go](https://golang.org/dl/), Git, and GNU Make.
+
+<Steps>
+  <Step title="Check prerequisites">
+    Confirm that Go, Git, and Make are installed:
+
+    ```bash
+    go version
+    git version
+    make --version
+    ```
+
+    Check the `go.mod` file in the Kubo repository for the minimum required Go version.
+  </Step>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/ipfs/kubo.git
+    cd kubo
+    ```
+  </Step>
+  <Step title="Build the binary">
+    ```bash
+    make build
+    ```
+
+    This compiles the `ipfs` binary to `cmd/ipfs/ipfs`. If you do not have GCC installed (required for CGO), build without it:
+
+    ```bash
+    make build CGO_ENABLED=0
+    ```
+  </Step>
+  <Step title="Install system-wide">
+    ```bash
+    make install
+    ```
+
+    This installs the binary to `$GOPATH/bin`. Make sure `$GOPATH/bin` is on your `PATH`.
+  </Step>
+  <Step title="Verify the build">
+    ```bash
+    ipfs version
+    ```
+
+    Expected output:
+
+    ```
+    ipfs version 0.42.0-dev
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  For Windows-specific build instructions, see the [windows.md](https://github.com/ipfs/kubo/blob/master/docs/windows.md) guide in the Kubo repository.
+</Note>
+
+## Verify your installation
+
+After installing by any method, confirm Kubo is working:
+
+```bash
+ipfs version
+```
+
+You should see the version string. If the command is not found, check that the `ipfs` binary is on your `PATH`.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Initialize your node, start the daemon, and add your first file.
+  </Card>
+  <Card title="Docker guide" icon="docker" href="/guides/docker">
+    Run Kubo in Docker with custom configuration and init scripts.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Configure networking, storage, gateway behavior, and more.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    Override configuration settings using environment variables.
+  </Card>
+</CardGroup>

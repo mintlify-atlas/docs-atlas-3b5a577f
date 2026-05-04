@@ -1,0 +1,296 @@
+---
+title: "ipfs pin — manage pinned content"
+description: "Reference for all ipfs pin subcommands: add, remove, list, update, and verify local pins, plus remote pinning service configuration."
+---
+
+Pinning tells Kubo to protect a CID and its entire DAG from garbage collection. Without a pin, content that is only cached locally (fetched on request but not explicitly retained) can be removed when `ipfs repo gc` runs. This page covers all local and remote pin subcommands.
+
+## Pin types
+
+| Type | Description |
+|------|-------------|
+| `recursive` | The CID and all blocks it links to (transitively). This is the default for `pin add`. |
+| `direct` | Only the single block at the given CID, not its children. Use `-r=false` to create a direct pin. |
+| `indirect` | A block that is reachable through a recursive pin but not itself explicitly pinned. These appear in `pin ls` but cannot be created or removed directly. |
+
+---
+
+## ipfs pin add
+
+Pin one or more CIDs to local storage.
+
+```bash
+ipfs pin add [flags] <ipfs-path>...
+```
+
+If the daemon is running and any blocks are missing, they will be fetched from the network before the pin is confirmed.
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--recursive` | `-r` | true | Recursively pin the object and all its descendants |
+| `--name` | `-n` | — | Optional name for the pin(s) |
+| `--progress` | — | false | Show block-fetch progress |
+| `--fast-provide-root` | — | `Import.FastProvideRoot` | Immediately announce the root CID to the DHT after pinning |
+| `--fast-provide-dag` | — | `Import.FastProvideDAG` | Walk and announce the full DAG to the DHT after pinning |
+| `--fast-provide-wait` | — | `Import.FastProvideWait` | Block until the DHT provide completes |
+
+### Examples
+
+<CodeGroup>
+
+```bash recursive pin (default)
+ipfs pin add QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN
+# pinned QmZULkCELmmk5XNf... recursively
+```
+
+```bash direct pin only
+ipfs pin add -r=false QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN
+# pinned QmZULkCELmmk5XNf... directly
+```
+
+```bash pin with a name
+ipfs pin add --name=my-dataset bafyreic...
+# pinned bafyreic... recursively
+```
+
+```bash pin with progress
+ipfs pin add --progress bafyreic...
+# Fetched/Processed 142 nodes (2.3 MiB)
+# pinned bafyreic... recursively
+```
+
+</CodeGroup>
+
+---
+
+## ipfs pin rm
+
+Remove a pin from the local pin set.
+
+```bash
+ipfs pin rm [--recursive | -r] <ipfs-path>...
+```
+
+Removing a pin does not immediately delete the data — it only makes blocks eligible for garbage collection on the next `ipfs repo gc` run.
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--recursive` | `-r` | true | Recursively unpin the object and its descendants |
+
+### Examples
+
+```bash
+# Remove a recursive pin
+ipfs pin rm QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN
+# unpinned QmZULkCELmmk5XNf...
+
+# Remove a direct pin only
+ipfs pin rm -r=false QmZULkCELmmk5XNf...
+```
+
+<Warning>
+You cannot remove an indirect pin directly. To unpin a block that is indirectly pinned, remove the recursive pin that holds it: `ipfs pin ls -t indirect <cid>` will show which recursive pin covers it.
+</Warning>
+
+---
+
+## ipfs pin ls
+
+List pinned objects.
+
+```bash
+ipfs pin ls [flags] [<ipfs-path>...]
+```
+
+When called with arguments, it reports whether each path is pinned and of what type. Without arguments, it lists all pins.
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--type` | `-t` | `all` | Filter by pin type: `direct`, `indirect`, `recursive`, or `all` |
+| `--quiet` | `-q` | false | Output only CIDs, no type labels |
+| `--names` | — | false | Include pin names in output (slower; requires a separate lookup) |
+| `--name` | `-n` | — | Filter by name substring (case-sensitive, partial match). Implies `--names=true` |
+| `--stream` | `-s` | false | Stream pins as they are discovered |
+
+### Examples
+
+<CodeGroup>
+
+```bash list all pins
+ipfs pin ls
+# QmZULkCELmmk5XNf... recursive
+# QmaRGe7bVmVaLmxb... direct
+```
+
+```bash list only recursive pins
+ipfs pin ls --type=recursive
+```
+
+```bash list pins with names
+ipfs pin ls --names
+# QmZULkCELmmk5XNf... recursive my-dataset
+```
+
+```bash filter by name
+ipfs pin ls --name=my-dataset
+# QmZULkCELmmk5XNf... recursive my-dataset
+```
+
+```bash check a specific CID
+ipfs pin ls QmZULkCELmmk5XNf...
+# QmZULkCELmmk5XNf... recursive
+```
+
+</CodeGroup>
+
+<Tip>
+`ipfs pin ls --type=recursive` is significantly faster than `--type=all` when many large DAGs are pinned, because it skips computing indirect entries.
+</Tip>
+
+---
+
+## ipfs pin update
+
+Efficiently update a recursive pin from one CID to another by diffing the two DAGs and only downloading the changed blocks.
+
+```bash
+ipfs pin update [--unpin] <from-path> <to-path>
+```
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--unpin` | true | Remove the old pin after pinning the new one |
+| `--fast-provide-root` | `Import.FastProvideRoot` | Immediately announce the new root CID to the DHT |
+| `--fast-provide-dag` | `Import.FastProvideDAG` | Walk and announce the new full DAG to the DHT |
+| `--fast-provide-wait` | `Import.FastProvideWait` | Block until the DHT provide completes |
+
+### Example
+
+```bash
+ipfs pin update QmOld... QmNew...
+# updated QmOld... to QmNew...
+```
+
+---
+
+## ipfs pin verify
+
+Verify that all recursively pinned DAGs are complete and fully available in the local blockstore.
+
+```bash
+ipfs pin verify [flags]
+```
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--verbose` | — | false | Also print the CIDs of pins that are intact |
+| `--quiet` | `-q` | false | Print only the CIDs of broken pins |
+
+### Example
+
+```bash
+ipfs pin verify
+# QmZULkCELmmk5XNf... ok
+# QmBrokenCID123... broken
+#   QmMissingBlock456...: block not found locally
+
+# Quiet mode: only broken pins
+ipfs pin verify --quiet
+# QmBrokenCID123...
+```
+
+---
+
+## ipfs pin remote
+
+Manage pins on remote pinning services that implement the [IPFS Pinning Service API](https://ipfs.github.io/pinning-services-api-spec/).
+
+### Service management
+
+Before pinning remotely, register a service:
+
+```bash
+ipfs pin remote service add <name> <endpoint> <api-key>
+```
+
+<CodeGroup>
+
+```bash add a service
+ipfs pin remote service add pinata https://api.pinata.cloud/psa YOUR_API_KEY
+```
+
+```bash list services
+ipfs pin remote service ls
+# pinata  https://api.pinata.cloud/psa  --
+```
+
+```bash remove a service
+ipfs pin remote service rm pinata
+```
+
+</CodeGroup>
+
+### Remote pin operations
+
+```bash
+ipfs pin remote add   --service=<name> [--name=<pin-name>] <ipfs-path>
+ipfs pin remote ls    --service=<name> [--status=queued,pinning,pinned,failed]
+ipfs pin remote rm    --service=<name> [--cid=<cid>] [--name=<name>] [--force]
+```
+
+<CodeGroup>
+
+```bash add a remote pin
+ipfs pin remote add --service=pinata --name=my-archive bafyreic...
+# CID:    bafyreic...
+# Name:   my-archive
+# Status: queued
+```
+
+```bash list remote pins
+ipfs pin remote ls --service=pinata
+# bafyreic... pinned my-archive
+```
+
+```bash remove a remote pin by name
+ipfs pin remote rm --service=pinata --name=my-archive
+```
+
+```bash list only failed pins
+ipfs pin remote ls --service=pinata --status=failed
+```
+
+</CodeGroup>
+
+<Note>
+Remote pin operations contact the remote service's API over HTTP. The API key and endpoint are stored in the Kubo config under `Pinning.RemoteServices` and are not shown by `ipfs config show` for security reasons.
+</Note>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="CLI overview" icon="terminal" href="/reference/cli-overview">
+    All top-level commands and global flags
+  </Card>
+  <Card title="DAG commands" icon="diagram-project" href="/reference/cli-dag">
+    Import and export DAGs as CAR archives
+  </Card>
+  <Card title="Pinning guide" icon="thumbtack" href="/guides/pinning">
+    Conceptual overview of local and remote pinning
+  </Card>
+  <Card title="Config commands" icon="gear" href="/reference/cli-config">
+    Configure remote pinning services in `Pinning.RemoteServices`
+  </Card>
+</CardGroup>

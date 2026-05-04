@@ -1,0 +1,178 @@
+---
+title: "Run Kubo in Docker"
+description: "Pull the official Kubo Docker image, configure ports and volumes for persistence, and deploy with Docker Compose for a production-ready IPFS node."
+---
+
+The official Kubo Docker image is published at [hub.docker.com/r/ipfs/kubo](https://hub.docker.com/r/ipfs/kubo/). It is the fastest way to run a fully configured IPFS node without installing Go or compiling from source.
+
+## Image tags
+
+| Tag | Use case |
+|---|---|
+| `latest` / `release` | Always points at the latest stable release. Use for production. |
+| `vN.N.N` | Pinned to a specific release tag. Recommended for reproducible deployments. |
+| `master-latest` | Tracks `HEAD` of the `master` branch. For internal testing only. |
+| `staging-latest` | Tracks `HEAD` of the `staging` branch. For experimental patches. |
+
+## Pull and run
+
+```bash
+docker pull ipfs/kubo:latest
+docker run --rm -it --net=host ipfs/kubo:latest
+```
+
+Using `--net=host` simplifies NAT traversal and lets the node advertise the correct addresses to peers. If host networking is not available on your platform, map ports explicitly (see below).
+
+## Port mappings
+
+| Port | Protocol | Purpose |
+|---|---|---|
+| `4001` | TCP + UDP | Swarm — peer-to-peer communication. Must be reachable from the internet for full connectivity. |
+| `5001` | TCP | RPC API — admin operations. **Bind to loopback only** (`127.0.0.1:5001`). |
+| `8080` | TCP | HTTP Gateway — serves IPFS content to browsers and HTTP clients. |
+
+<Warning>
+**Never expose the RPC API port (5001) to the public internet.** It grants full control over your node, including the ability to add, remove, and retrieve all content. Always bind it to `127.0.0.1`.
+</Warning>
+
+## Docker and Docker Compose examples
+
+<CodeGroup>
+
+```bash docker run
+docker run -d \
+  --name ipfs-node \
+  -v ipfs_data:/data/ipfs \
+  -p 4001:4001/tcp \
+  -p 4001:4001/udp \
+  -p 127.0.0.1:5001:5001 \
+  -p 127.0.0.1:8080:8080 \
+  ipfs/kubo:latest
+```
+
+```yaml docker-compose.yaml
+version: '3.8'
+services:
+  ipfs:
+    image: ipfs/kubo:latest
+    restart: unless-stopped
+    volumes:
+      - ipfs_path:/data/ipfs
+      - ipfs_fuse:/ipfs
+      - ipns_fuse:/ipns
+    environment:
+      - IPFS_PATH=/data/ipfs
+    ports:
+      # Swarm listens on all interfaces, so is remotely reachable.
+      - 4001:4001/tcp
+      - 4001:4001/udp
+
+      # API port — bind to loopback only (not remotely reachable by default).
+      - 127.0.0.1:5001:5001
+
+      # HTTP Gateway
+      - 127.0.0.1:8080:8080
+
+volumes:
+  ipfs_path:
+  ipfs_fuse:
+  ipns_fuse:
+```
+
+</CodeGroup>
+
+Start the Compose stack:
+
+```bash
+docker compose up -d
+```
+
+## Volume mounting for data persistence
+
+Always mount a named volume or host directory at `/data/ipfs` (the default `IPFS_PATH` inside the container). Without a persistent volume, your node's identity, config, and pinned blocks are lost when the container is removed.
+
+```bash
+# Named volume (recommended)
+docker run -d -v ipfs_data:/data/ipfs ipfs/kubo:latest
+
+# Host directory bind mount
+docker run -d -v /srv/ipfs:/data/ipfs ipfs/kubo:latest
+```
+
+## Customizing your node
+
+### Environment variables
+
+Pass environment variables with `-e` to configure Kubo at startup:
+
+```bash
+docker run -d \
+  -e IPFS_PROFILE=server \
+  -e IPFS_PATH=/data/ipfs \
+  -v ipfs_data:/data/ipfs \
+  -p 4001:4001/tcp \
+  -p 4001:4001/udp \
+  -p 127.0.0.1:5001:5001 \
+  -p 127.0.0.1:8080:8080 \
+  ipfs/kubo:latest
+```
+
+`IPFS_PROFILE=server` applies the `server` profile, which disables local discovery — suitable for cloud VMs and data centers.
+
+### Init scripts with /container-init.d
+
+Drop shell scripts into `/container-init.d/` to run custom configuration steps before the daemon starts. Scripts are executed in lexicographic order.
+
+```bash
+docker run -d \
+  -v ./my-init-scripts:/container-init.d \
+  -v ipfs_data:/data/ipfs \
+  -p 4001:4001/tcp \
+  -p 4001:4001/udp \
+  -p 127.0.0.1:5001:5001 \
+  -p 127.0.0.1:8080:8080 \
+  ipfs/kubo:latest
+```
+
+An example init script that sets a custom gateway timeout:
+
+```bash
+#!/bin/sh
+# /container-init.d/001-gateway-config.sh
+ipfs config --json Gateway.MaxConcurrentRequests 100
+ipfs config Gateway.RetrievalTimeout "60s"
+```
+
+Make sure your scripts are executable (`chmod +x`).
+
+## Verify the node is running
+
+After the container starts, check the node's identity and peer connections:
+
+```bash
+# Check node identity
+docker exec ipfs-node ipfs id
+
+# List connected peers
+docker exec ipfs-node ipfs swarm peers
+
+# Check gateway is responding
+curl http://127.0.0.1:8080/ipfs/bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="HTTP Gateway guide" icon="globe" href="/guides/gateway">
+    Configure path, subdomain, and trustless gateway behavior.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    Full reference for all environment variables recognized by Kubo.
+  </Card>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for all Kubo configuration options.
+  </Card>
+  <Card title="Metrics and monitoring" icon="chart-line" href="/operations/metrics-monitoring">
+    Expose Prometheus metrics from your Kubo Docker deployment.
+  </Card>
+</CardGroup>

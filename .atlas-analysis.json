@@ -1,0 +1,116 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Kubo",
+  "projectDescription": "Kubo is the reference Go implementation of IPFS, providing a CLI, HTTP RPC API, and HTTP Gateway for decentralized content-addressed data storage and retrieval.",
+  "theme": "aspen",
+  "primaryColor": "#58b5bd",
+  "lightColor": "#3b939b",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "install",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/node-and-daemon",
+              "concepts/content-addressing",
+              "concepts/networking"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/gateway",
+              "guides/pinning",
+              "guides/fuse-mounts",
+              "guides/docker",
+              "guides/delegated-routing",
+              "guides/content-blocking"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/configuration",
+              "operations/environment-variables",
+              "operations/resource-management",
+              "operations/metrics-monitoring",
+              "operations/debug-troubleshoot"
+            ]
+          },
+          {
+            "group": "Extending Kubo",
+            "pages": [
+              "extending/plugins",
+              "extending/customizing",
+              "extending/experimental-features"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "CLI Reference",
+            "pages": [
+              "reference/cli-overview",
+              "reference/cli-files",
+              "reference/cli-dag",
+              "reference/cli-pin",
+              "reference/cli-swarm",
+              "reference/cli-config"
+            ]
+          },
+          {
+            "group": "HTTP API",
+            "pages": [
+              "reference/rpc-api",
+              "reference/gateway-api",
+              "reference/http-rpc-clients"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "IPFS node daemon with LAN mDNS and WAN Amino DHT discovery",
+    "Command-line interface (`ipfs --help`) for all node operations",
+    "HTTP Gateway for path, subdomain, and trustless content retrieval",
+    "HTTP RPC API for daemon control and data operations",
+    "FUSE mounts for accessing /ipfs, /ipns, and /mfs as local filesystems",
+    "Plugin system for extending datastores, IPLD codecs, and daemon behavior",
+    "Content blocking via denylist (IPIP-383 format)",
+    "Delegated routing with HTTP Routing V1 support",
+    "Prometheus metrics endpoint for observability",
+    "Docker support with customizable container init scripts"
+  ],
+  "publicApiSurface": [
+    "ipfs add",
+    "ipfs cat",
+    "ipfs get",
+    "ipfs pin add / pin rm / pin ls",
+    "ipfs dag put / dag get / dag resolve",
+    "ipfs name publish / name resolve",
+    "ipfs files (MFS) commands",
+    "ipfs swarm peers / swarm connect",
+    "ipfs key gen / key list",
+    "ipfs routing findprovs / findpeer",
+    "ipfs config / config show",
+    "ipfs daemon",
+    "ipfs init",
+    "HTTP RPC API at /api/v0/*",
+    "HTTP Gateway at /ipfs/* and /ipns/*"
+  ]
+}

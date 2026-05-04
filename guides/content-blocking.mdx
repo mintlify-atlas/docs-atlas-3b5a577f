@@ -1,0 +1,143 @@
+---
+title: "Block content on your Kubo node with denylists"
+description: "Configure content blocking on your Kubo node using IPIP-383 denylist files to prevent retrieval and serving of specific CIDs or content paths."
+---
+
+Kubo has built-in support for the denylist format defined in [IPIP-383](https://specs.ipfs.tech/ipips/ipip-0383/), implemented via [NOpfs](https://github.com/ipfs-shipyard/nopfs). Public node operators can use this to prevent their infrastructure from retrieving or serving specific content.
+
+Content blocking is fully opt-in. An official Kubo build ships with no denylists enabled by default — the decision to block content rests entirely with the node operator.
+
+## How blocking works
+
+When a request arrives at the gateway or CLI for a CID or path that matches a denylist entry, Kubo returns an error immediately without fetching or serving the content:
+
+```
+Error: /ipfs/QmQvjk82hPkSaZsyJ8vNER5cmzKW7HyGX5XVusK7EAenCN is blocked and cannot be provided
+```
+
+The error message intentionally does not reveal which denylist rule triggered the block. See [Debugging blocked content](#debugging-blocked-content) to investigate why a specific request was blocked.
+
+## Enable content blocking
+
+<Steps>
+  <Step title="Create the denylists directory">
+    Kubo looks for `*.deny` files in one of these locations:
+
+    | Location | Description |
+    |---|---|
+    | `$IPFS_PATH/denylists/` | Per-node denylist, defaults to `~/.ipfs/denylists/` |
+    | `$XDG_CONFIG_HOME/ipfs/denylists/` | User-scoped, defaults to `~/.config/ipfs/denylists/` |
+    | `/etc/ipfs/denylists/` | System-wide denylist for all users |
+
+    Create the directory and set appropriate permissions:
+
+    ```bash
+    mkdir -p ~/.ipfs/denylists
+    chmod 700 ~/.ipfs/denylists
+    ```
+  </Step>
+
+  <Step title="Create a denylist file">
+    Create a `*.deny` file and add the content paths you want to block, one per line:
+
+    ```bash
+    touch ~/.ipfs/denylists/my-blocklist.deny
+    ```
+
+    Add entries in clear-text path format:
+
+    ```
+    /ipfs/QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR
+    /ipfs/bafybeihfg3d7rdltd43u3tfvncx7n5loqofbsobojcadtmokrljfthuc7y/927%20-%20Standards/927%20-%20Standards.png
+    ```
+
+    Paths containing Unicode or whitespace must be percent-encoded.
+  </Step>
+
+  <Step title="Start the daemon">
+    Denylist files must exist **before** the daemon starts to be watched for new appended entries.
+
+    ```bash
+    ipfs daemon
+    ```
+
+    The daemon will load all `*.deny` files at startup and watch them for new entries appended to the end of the file.
+  </Step>
+</Steps>
+
+<Warning>
+Denylist files must be present before the daemon starts to be tracked for live updates. Adding entries to the middle or beginning of an existing file — or adding an entirely new `*.deny` file — requires a daemon restart to take effect. Only entries **appended** to existing files are picked up without restarting.
+</Warning>
+
+## Denylist file format
+
+Denylist files follow the format specified in [IPIP-383](https://specs.ipfs.tech/ipips/ipip-0383/).
+
+### Clear-text entries
+
+Block specific content paths directly. One entry per line:
+
+```
+/ipfs/QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR
+/ipfs/bafybeihfg3d7rdltd43u3tfvncx7n5loqofbsobojcadtmokrljfthuc7y
+/ipns/k51qzi5uqu5dip7kq...
+```
+
+### Double-hashed entries
+
+Sensitive content paths can be double-hashed to block them without revealing the actual paths in the denylist file. This prevents the denylist itself from becoming a directory of blocked content:
+
+```
+//QmX... (double-hashed entries)
+```
+
+A real-world example of a double-hashed denylist: https://badbits.dwebops.pub/badbits.deny
+
+See [IPIP-383](https://specs.ipfs.tech/ipips/ipip-0383/) for the full double-hashing specification and additional entry types.
+
+## Suspend blocking without removing denylists
+
+To temporarily disable all blocking without deleting your denylist files, set the `IPFS_CONTENT_BLOCKING_DISABLE` environment variable and restart the daemon:
+
+```bash
+IPFS_CONTENT_BLOCKING_DISABLE=true ipfs daemon
+```
+
+Remove the variable to re-enable blocking on the next restart.
+
+## Debugging blocked content
+
+All block events are logged at the `warn` level on the `nopfs-blocks` log subsystem. To see which denylist rule is responsible for a block:
+
+```bash
+GOLOG_LOG_LEVEL="nopfs-blocks=warn" ipfs daemon
+```
+
+The log output identifies the denylist file and line number that triggered each block:
+
+```
+WARN (...) QmRFniDxwxoG2n4AcnGhRdjqDjCM5YeUcBE75K8WXmioH3: blocked (test.deny:9)
+```
+
+For verbose debug logging of all NOpfs operations (not just blocks):
+
+```bash
+GOLOG_LOG_LEVEL="nopfs=debug" ipfs daemon
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="HTTP Gateway guide" icon="globe" href="/guides/gateway">
+    Configure your gateway to serve content to the public web.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    Full reference for IPFS_CONTENT_BLOCKING_DISABLE and other runtime variables.
+  </Card>
+  <Card title="Debug and troubleshoot" icon="bug" href="/operations/debug-troubleshoot">
+    Use logs and tracing to investigate issues on your node.
+  </Card>
+  <Card title="Node and daemon" icon="server" href="/concepts/node-and-daemon">
+    Understand how the Kubo daemon manages requests and subsystems.
+  </Card>
+</CardGroup>

@@ -1,126 +1,99 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mintlify Starter Kit",
+  "name": "Kubo",
+  "theme": "aspen",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#58b5bd",
+    "light": "#3b939b"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/a3d13b45-702d-4100-9676-e869d7c62905.png",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/ipfs/kubo"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/ipfs/kubo"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
-              "quickstart",
-              "development"
+              "introduction",
+              "install",
+              "quickstart"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "concepts/node-and-daemon",
+              "concepts/content-addressing",
+              "concepts/networking"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Guides",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/components",
-              "essentials/reusable-snippets"
+              "guides/gateway",
+              "guides/pinning",
+              "guides/fuse-mounts",
+              "guides/docker",
+              "guides/delegated-routing",
+              "guides/content-blocking"
             ]
           },
           {
-            "group": "Agent ready",
+            "group": "Operations",
             "pages": [
-              "agent-ready/prompt",
-              "agent-ready/visibility",
-              "agent-ready/contextual",
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "operations/configuration",
+              "operations/environment-variables",
+              "operations/resource-management",
+              "operations/metrics-monitoring",
+              "operations/debug-troubleshoot"
+            ]
+          },
+          {
+            "group": "Extending Kubo",
+            "pages": [
+              "extending/plugins",
+              "extending/customizing",
+              "extending/experimental-features"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "CLI Reference",
             "pages": [
-              "api-reference/introduction"
+              "reference/cli-overview",
+              "reference/cli-files",
+              "reference/cli-dag",
+              "reference/cli-pin",
+              "reference/cli-swarm",
+              "reference/cli-config"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "HTTP API",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "reference/rpc-api",
+              "reference/gateway-api",
+              "reference/http-rpc-clients"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

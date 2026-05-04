@@ -1,0 +1,196 @@
+---
+title: "How Kubo connects to the IPFS network"
+description: "Learn how Kubo uses libp2p for peer discovery, Bitswap for block exchange, the Amino DHT for content routing, and relay for NAT traversal."
+keywords: ["libp2p", "bitswap", "dht", "mdns", "bootstrap", "autonat", "relay", "quic", "webtransport", "peer discovery"]
+---
+
+Kubo's networking stack is built on **libp2p**, a modular peer-to-peer networking library that handles everything from dialing connections to encrypting traffic and discovering peers. When the daemon starts, it assembles a libp2p host, connects to bootstrap peers, begins announcing its swarm addresses, and starts exchanging blocks with the rest of the network. Understanding how these layers fit together helps you diagnose connectivity issues, tune performance, and configure Kubo for different deployment environments.
+
+## libp2p — the networking layer
+
+libp2p is not IPFS-specific: it is the same networking library used by Ethereum, Filecoin, and other peer-to-peer systems. Kubo uses [go-libp2p](https://github.com/libp2p/go-libp2p) and composes it with the IPFS protocol implementations from the [boxo](https://github.com/ipfs/boxo) SDK.
+
+Every Kubo node has a **Peer ID** — a cryptographic identity derived from its ED25519 key pair. The Peer ID is printed during `ipfs init` and is stable across restarts:
+
+```bash
+ipfs id
+# {
+#   "ID": "12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R",
+#   "PublicKey": "...",
+#   "Addresses": [
+#     "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooW...",
+#     "/ip4/127.0.0.1/udp/4001/quic-v1/p2p/12D3KooW..."
+#   ],
+#   ...
+# }
+```
+
+Addresses in Kubo use the [multiaddr](https://github.com/multiformats/multiaddr) format, which encodes the full transport stack in a single self-describing string (e.g., `/ip4/1.2.3.4/udp/4001/quic-v1/p2p/12D3KooW...`).
+
+## Peer discovery
+
+Kubo uses multiple mechanisms to find peers, depending on whether they are on the local network or the wider internet.
+
+<Tabs>
+  <Tab title="mDNS (LAN)">
+    **mDNS** (Multicast DNS) lets Kubo automatically discover other IPFS nodes on the same local network without any configuration. When two Kubo nodes are on the same LAN and mDNS is enabled, they find each other within seconds and connect directly.
+
+    mDNS is enabled by default and controlled by `Discovery.MDNS.Enabled` in the config. It is useful for development environments, home networks, and private deployments where nodes share a subnet.
+
+    ```bash
+    # Verify mDNS is enabled
+    ipfs config Discovery.MDNS.Enabled
+    # true
+    ```
+  </Tab>
+  <Tab title="Amino DHT (WAN)">
+    The **Amino DHT** is the public distributed hash table used by the main IPFS network for both peer discovery and content routing. It is a Kademlia-based DHT where each node maintains a routing table of peers whose IDs are close in the Kademlia keyspace.
+
+    When a node joins the network, it announces itself by publishing its addresses to nearby DHT peers. When it wants to find who has a particular CID, it walks the DHT to find providers.
+
+    The DHT operates in two modes — `server` mode (full participant, responds to queries) and `client` mode (queries only, does not respond). Kubo defaults to `auto`, which selects server mode when the node is publicly reachable.
+
+    ```bash
+    # Check current routing type
+    ipfs config Routing.Type
+    # auto
+    ```
+  </Tab>
+  <Tab title="Bootstrap nodes">
+    Bootstrap nodes are well-known, stable peers that help a newly started node join the network. On first startup, Kubo contacts the default bootstrap list to build an initial peer table. The bootstrap list is stored in `config` under `Bootstrap`.
+
+    ```bash
+    # List current bootstrap peers
+    ipfs bootstrap list
+
+    # Add a custom bootstrap peer
+    ipfs bootstrap add /dnsaddr/example.com/p2p/12D3KooW...
+    ```
+
+    Bootstrap nodes are only used at startup. Once a node has connected to the DHT, it discovers peers independently.
+  </Tab>
+</Tabs>
+
+## Bitswap — block exchange
+
+**Bitswap** is the protocol Kubo uses to request and serve blocks of data between peers. When you request a CID that is not in your local blockstore, Kubo:
+
+1. Checks its local blockstore first.
+2. Sends a `WANT` message to connected peers announcing the CIDs it needs.
+3. Peers that have the requested blocks respond with the block data.
+4. Kubo verifies each received block by hashing it and comparing against the requested CID.
+
+This content-verification step means Kubo never trusts a peer to deliver the right data — the hash check ensures authenticity regardless of who served the block.
+
+```bash
+# Trigger a fetch via Bitswap (daemon must be running)
+ipfs get bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+
+# Watch Bitswap stats in real time
+ipfs stats bitswap
+```
+
+<Note>
+Bitswap is a cooperative protocol with no built-in payments. Nodes generally serve blocks to any peer that asks, but the protocol tracks credit to encourage peers that share more to receive higher priority. In practice, most public nodes serve all requests freely.
+</Note>
+
+## The DHT — content routing
+
+The Amino DHT serves as the content routing layer: it maps CIDs to the peer IDs of nodes that have them. When your daemon finishes adding content, it publishes provider records to the DHT so other peers can find you. When you request content, Kubo queries the DHT to locate providers before initiating Bitswap.
+
+```bash
+# Find providers for a CID
+ipfs routing findprovs bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+
+# Find the addresses for a specific peer
+ipfs routing findpeer 12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R
+```
+
+Provider records expire after roughly 24 hours. Kubo continuously re-publishes records for pinned content in the background (the **reprovider**). The reprovider interval is configurable:
+
+```bash
+ipfs config Reprovider.Interval
+# 22h0m0s
+```
+
+## NAT traversal: AutoNAT and relay
+
+Most home and corporate networks sit behind NAT, which prevents direct inbound connections. Kubo uses several mechanisms to work around this.
+
+<AccordionGroup>
+  <Accordion title="AutoNAT — reachability detection">
+    **AutoNAT** probes your node's public reachability by asking other peers to dial your announced addresses. Based on the results, Kubo determines whether it is publicly reachable and adjusts the DHT mode accordingly (server vs. client). You can inspect AutoNAT status via `ipfs id` — look at the `AgentVersion` and the swarm addresses that are actually diallable from the outside.
+
+    AutoNAT behaviour is controlled by `AutoNAT.ServiceMode` in the config.
+  </Accordion>
+  <Accordion title="Circuit relay — connectivity for NAT'd nodes">
+    When a node cannot be dialled directly, libp2p **circuit relay** allows a third node to forward traffic between the two parties. Kubo automatically uses publicly reachable relay nodes from the network when it detects it is behind NAT.
+
+    Relay client mode is enabled with `Swarm.RelayClient.Enabled`. You can also pin specific relay nodes:
+
+    ```bash
+    ipfs config --json Swarm.RelayClient.StaticRelays '["/dnsaddr/relay.example.com/p2p/12D3KooW..."]'
+    ```
+  </Accordion>
+  <Accordion title="Hole punching">
+    Kubo supports **hole punching** (DCUtR — Direct Connection Upgrade through Relay), which attempts to establish a direct connection between two NAT'd peers using a relay as a signalling intermediary. Once the hole is punched, the relay is bypassed. Hole punching is enabled by default and controlled by `Swarm.EnableHolePunching`.
+  </Accordion>
+</AccordionGroup>
+
+## Transport protocols
+
+Kubo supports multiple transport protocols, negotiated via libp2p multiaddrs. The daemon listens on all enabled transports simultaneously.
+
+| Transport | Multiaddr example | When to use |
+|-----------|------------------|-------------|
+| TCP | `/ip4/0.0.0.0/tcp/4001` | Universal fallback; works everywhere |
+| QUIC-v1 | `/ip4/0.0.0.0/udp/4001/quic-v1` | Default; lower latency, handles packet loss better than TCP |
+| WebSocket | `/ip4/127.0.0.1/tcp/8081/ws` | Browser compatibility (requires TLS termination via reverse proxy for `/wss`) |
+| WebTransport | `/ip4/0.0.0.0/udp/4002/webtransport` | Browser connectivity without a reverse proxy |
+| WebRTC Direct | `/ip4/0.0.0.0/udp/4003/webrtc-direct` | Direct browser-to-node without any server |
+
+Transport support is configured under `Swarm.Transports.Network` in the config. QUIC-v1 is the recommended default for WAN connectivity because it provides built-in multiplexing, connection migration, and faster handshakes than TCP.
+
+### WebSocket with TLS
+
+Browsers require encrypted WebSocket (`/wss`) to connect. Kubo itself does not terminate TLS, so you need a reverse proxy (such as nginx) to handle the certificate and forward plaintext WebSocket traffic to Kubo:
+
+```bash
+# Kubo listens on plaintext WS
+ipfs config --json Addresses.Swarm '["/ip4/0.0.0.0/tcp/4001", "/ip4/127.0.0.1/tcp/8081/ws"]'
+```
+
+Then configure nginx with an SSL certificate for your domain and proxy `/` to `127.0.0.1:8081`.
+
+## Checking swarm connectivity
+
+```bash
+# List all connected peers
+ipfs swarm peers
+
+# Show addresses this node is listening on
+ipfs swarm addrs local
+
+# Manually connect to a peer
+ipfs swarm connect /ip4/1.2.3.4/tcp/4001/p2p/12D3KooW...
+
+# Disconnect from a peer
+ipfs swarm disconnect /ip4/1.2.3.4/tcp/4001/p2p/12D3KooW...
+```
+
+## Learn more
+
+<CardGroup cols={2}>
+  <Card title="Delegated routing" icon="route" href="/guides/delegated-routing">
+    Use HTTP routing endpoints (Routing.DelegatedRouters) to supplement or replace DHT-based content discovery.
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Control memory, file descriptors, and connection limits with the libp2p resource manager.
+  </Card>
+  <Card title="Swarm CLI reference" icon="terminal" href="/reference/cli-swarm">
+    Full reference for ipfs swarm commands: peers, connect, addrs, filters, and more.
+  </Card>
+  <Card title="Metrics and monitoring" icon="chart-bar" href="/operations/metrics-monitoring">
+    Export Prometheus metrics for libp2p connections, Bitswap throughput, and DHT queries.
+  </Card>
+</CardGroup>

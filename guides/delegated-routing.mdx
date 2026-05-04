@@ -1,0 +1,138 @@
+---
+title: "Configure delegated routing in Kubo"
+description: "Set up HTTP-based delegated routing in Kubo using Routing.DelegatedRouters and choose the right Routing.Type for your node deployment."
+---
+
+Delegated routing lets your Kubo node offload content discovery and provider advertisement to external HTTP routing servers that implement the [HTTP Routing V1 API](https://specs.ipfs.tech/routing/http-routing-v1/). Instead of relying solely on the Amino DHT, your node can query indexers and other routers to find providers faster and more reliably — especially for content that is not well-announced to the DHT.
+
+## How delegated routing works
+
+When Kubo needs to find who has a given CID, it queries its configured routers. With delegated routing enabled, Kubo sends HTTP requests to the specified endpoints alongside (or instead of) DHT queries. The routing server responds with provider records that Kubo then uses to fetch content.
+
+The most widely used delegated router is [IPNI (InterPlanetary Network Indexer)](https://docs.ipfs.tech/concepts/glossary/#ipni), a content routing indexer that tracks provider records published by nodes on the network.
+
+## Routing.Type options
+
+The `Routing.Type` config key controls which routing strategy Kubo uses:
+
+| Value | Description |
+|---|---|
+| `auto` | Default. Uses the Amino DHT plus any delegated routers defined in `Routing.DelegatedRouters`. Provides both DHT and HTTP routing. |
+| `autoclient` | Same as `auto` but runs the DHT in client-only mode (no server). Lower resource usage. Recommended when you do not want to serve DHT queries. |
+| `dht` | Uses only the Amino DHT, ignoring delegated routers. |
+| `none` | Disables all routing. The node will not find or announce content. |
+| `custom` | Enables the experimental multi-router system using `Routing.Routers` and `Routing.Methods`. Not for production use. |
+
+## Adding delegated routers
+
+Set `Routing.DelegatedRouters` to a list of HTTP Routing V1 endpoints. This works with any `Routing.Type` of `auto` or `autoclient`.
+
+```bash
+ipfs config --json Routing.DelegatedRouters '["https://delegated-ipfs.dev"]'
+ipfs config Routing.Type autoclient
+```
+
+Or set both values directly in `~/.ipfs/config`:
+
+```json
+{
+  "Routing": {
+    "Type": "autoclient",
+    "DelegatedRouters": [
+      "https://delegated-ipfs.dev"
+    ]
+  }
+}
+```
+
+Restart the daemon for changes to take effect:
+
+```bash
+ipfs shutdown
+ipfs daemon
+```
+
+## Using IPNI as a delegated router
+
+[IPNI](https://cid.contact/) is an HTTP Routing V1 compatible indexer operated by the IPFS community. Adding it as a delegated router lets your node resolve CIDs that are indexed but not actively announced to the DHT.
+
+```json
+{
+  "Routing": {
+    "Type": "auto",
+    "DelegatedRouters": [
+      "https://cid.contact"
+    ]
+  }
+}
+```
+
+With `Routing.Type` set to `auto`, Kubo queries both the DHT and IPNI in parallel, using whichever responds first with a usable provider record.
+
+## Accelerated DHT client
+
+To further improve provider lookup performance, enable the accelerated DHT client:
+
+```bash
+ipfs config --json Routing.AcceleratedDHTClient true
+```
+
+The accelerated DHT client maintains a larger routing table in memory in exchange for faster provider lookups. It is especially useful for nodes that handle large volumes of content retrieval.
+
+## Ignoring specific providers
+
+Use `Routing.IgnoreProviders` to block specific peer IDs from being used as content providers, even if they are returned by a routing query:
+
+```json
+{
+  "Routing": {
+    "IgnoreProviders": [
+      "12D3KooWBadPeerID..."
+    ]
+  }
+}
+```
+
+<Note>
+The `Routing.Routers` and `Routing.Methods` configuration (enabled by `Routing.Type=custom`) is an **experimental** feature intended for researchers and advanced users only. Its configuration format may change without notice between Kubo releases, and it is not suitable for production deployments.
+
+For production use, stick to `Routing.Type=auto` or `Routing.Type=autoclient` with `Routing.DelegatedRouters`.
+</Note>
+
+## Verifying routing configuration
+
+Check your current routing configuration:
+
+```bash
+ipfs config Routing.Type
+ipfs config Routing.DelegatedRouters
+```
+
+Test that routing is working by looking up providers for a well-known CID:
+
+```bash
+ipfs routing findprovs bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+```
+
+Enable debug logging for the routing subsystem to trace routing decisions:
+
+```bash
+ipfs log level routing debug
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for all Routing.* config options.
+  </Card>
+  <Card title="Networking concepts" icon="network" href="/concepts/networking">
+    Understand the Amino DHT, Bitswap, and how Kubo finds peers.
+  </Card>
+  <Card title="Experimental features" icon="flask" href="/extending/experimental-features">
+    Details on the custom multi-router system and other experimental routing options.
+  </Card>
+  <Card title="Debug and troubleshoot" icon="bug" href="/operations/debug-troubleshoot">
+    Diagnose routing issues with logs, traces, and profiling tools.
+  </Card>
+</CardGroup>

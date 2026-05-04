@@ -5,3 +5,11 @@
 # Draft content
 drafts/
 *.draft.mdx
+
+# Leftover starter kit files
+essentials/
+agent-ready/
+ai-tools/
+api-reference/
+development.mdx
+snippets/

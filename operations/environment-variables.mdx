@@ -1,0 +1,336 @@
+---
+title: "Kubo environment variables reference"
+description: "Complete reference for all Kubo environment variables — repo path, logging, file descriptors, proxies, resource manager overrides, and OpenTelemetry tracing."
+keywords: ["kubo", "ipfs", "environment variables", "IPFS_PATH", "GOLOG_LOG_LEVEL", "LIBP2P_RCMGR"]
+---
+
+Kubo reads a set of environment variables at startup to control behavior that would otherwise require config file edits or recompilation. These variables are checked before the config file is loaded, so they can override defaults without touching `$IPFS_PATH/config`.
+
+<Note>
+  Environment variables are read at process startup. Changes take effect only after restarting the daemon or CLI process.
+</Note>
+
+## Repo and data path
+
+### `IPFS_PATH`
+
+Sets the location of the IPFS repository — the directory containing the config file, block store, and all other node data.
+
+| | |
+|---|---|
+| **Default** | `~/.ipfs` |
+| **Example** | `IPFS_PATH=/data/ipfs ipfs daemon` |
+
+## Logging
+
+### `GOLOG_LOG_LEVEL`
+
+Sets the global log level and optionally overrides it per subsystem. This is the canonical logging variable; the older `IPFS_LOGGING` is a deprecated alias.
+
+Available levels: `debug`, `info`, `warn`, `error`, `dpanic`, `panic`, `fatal`
+
+Per-subsystem syntax: `subsystem=level`, separated by commas.
+
+| | |
+|---|---|
+| **Default** | `error` |
+
+```bash
+# Global debug logging
+GOLOG_LOG_LEVEL="debug" ipfs daemon
+
+# Error globally, debug only for provider subsystems
+GOLOG_LOG_LEVEL="error,provider=debug,dht/provider=debug" ipfs daemon
+
+# Debug the core server
+GOLOG_LOG_LEVEL="error,core/server=debug" ipfs daemon
+```
+
+You can also change log levels at runtime without restarting:
+
+```bash
+ipfs log level provider debug
+ipfs log level dht/provider debug
+```
+
+See [Known logger subsystems](/operations/debug-troubleshoot#known-logger-subsystems) for subsystem names.
+
+### `IPFS_LOGGING`
+
+Deprecated alias for `GOLOG_LOG_LEVEL`. Use `GOLOG_LOG_LEVEL` instead.
+
+### `GOLOG_LOG_FMT`
+
+Controls the log output format.
+
+| Value | Description |
+|---|---|
+| `color` | Human-readable with ANSI colors (default when output is a terminal) |
+| `nocolor` | Human-readable plain text (default when output is not a terminal) |
+| `json` | Structured JSON, suitable for log aggregation pipelines |
+
+```bash
+export GOLOG_LOG_FMT="json"
+```
+
+### `IPFS_LOGGING_FMT`
+
+Deprecated alias for `GOLOG_LOG_FMT`. Use `GOLOG_LOG_FMT` instead.
+
+### `GOLOG_FILE`
+
+Redirects log output to a file. By default, Kubo logs to standard error.
+
+```bash
+export GOLOG_FILE="/var/log/ipfs/kubo.log"
+```
+
+### `GOLOG_OUTPUT`
+
+Specifies which output streams receive log messages. When set, only the listed outputs are used.
+
+| Value | Effect |
+|---|---|
+| `stderr` | Log to stderr only |
+| `stdout` | Log to stdout only |
+| `stderr+stdout` | Log to both |
+
+### `GOLOG_TRACING_FILE`
+
+Sends tracing events to the specified file. Tracing is disabled by default.
+
+<Warning>
+  Enabling tracing will likely affect performance. Use only when diagnosing issues.
+</Warning>
+
+You can also read the trace log at runtime without writing a file:
+
+```bash
+ipfs log tail
+```
+
+## File descriptors and networking
+
+### `IPFS_FD_MAX`
+
+Sets the file descriptor (FD) limit for the Kubo process. Kubo uses one FD per open connection, so a higher limit allows more simultaneous peers.
+
+| | |
+|---|---|
+| **Default** | `2048` |
+| **Example** | `IPFS_FD_MAX=8192 ipfs daemon` |
+
+If Kubo cannot raise the FD limit to this value, it logs an error but continues with the OS-enforced limit.
+
+### `IPFS_FUSE_DEBUG`
+
+When set to any non-empty value, logs every FUSE operation (open, read, write, lookup, getattr, etc.) to stderr with its arguments and return values. Useful for diagnosing mount issues.
+
+| | |
+|---|---|
+| **Default** | Not set (no debug logging) |
+
+### `YAMUX_DEBUG`
+
+Enables debug logging for the yamux stream multiplexer.
+
+| | |
+|---|---|
+| **Default** | `false` |
+
+### `LIBP2P_TCP_REUSEPORT`
+
+Controls whether Kubo reuses the same source port for all TCP connections to improve NAT traversal. Set to `false` to disable.
+
+| | |
+|---|---|
+| **Default** | `true` |
+
+### `LIBP2P_TCP_MUX`
+
+Controls whether Kubo shares the same listener port for raw TCP and WebSocket transports using `libp2p.ShareTCPListener()`.
+
+| | |
+|---|---|
+| **Default** | `true` |
+
+### `LIBP2P_SWARM_FD_LIMIT`
+
+Controls the maximum number of concurrent outbound dials (excluding relay dials, which have their own limits). Reducing this value slows connection growth but may affect performance.
+
+| | |
+|---|---|
+| **Default** | `160` |
+
+## Content and routing
+
+### `IPFS_NS_MAP`
+
+Adds static name system records for testing and debugging. Useful for testing DNSLink behavior without real DNS lookups.
+
+```bash
+IPFS_NS_MAP="dnslink-test1.example.com:/ipfs/bafkreicysg23kiwv34eg2d7qweipxwosdo2py4ldv42nbauguluen5v6am" ipfs daemon
+```
+
+Then resolve it:
+
+```bash
+ipfs resolve -r /ipns/dnslink-test1.example.com
+# /ipfs/bafkreicysg23kiwv34eg2d7qweipxwosdo2py4ldv42nbauguluen5v6am
+```
+
+### `IPFS_HTTP_ROUTERS`
+
+Overrides all HTTP delegated router endpoints. When set and `Routing.Type=auto`, this takes precedence over both AutoConf-provided endpoints and any manually configured `Routing.DelegatedRouters`.
+
+The value is a space- or comma-separated list of HTTP routing endpoint URLs.
+
+```bash
+# Use a single local router for debugging
+IPFS_HTTP_ROUTERS="http://127.0.0.1:7423" ipfs daemon
+```
+
+<Tip>
+  Combine this with `while true; do nc -l 7423; done` or `mitmproxy` to inspect the exact HTTP requests Kubo sends to delegated routers.
+</Tip>
+
+### `IPFS_HTTP_ROUTERS_FILTER_PROTOCOLS`
+
+Overrides the `filter-protocols` parameter sent to HTTP routers as defined in IPIP-484. Value is space-separated.
+
+```bash
+IPFS_HTTP_ROUTERS_FILTER_PROTOCOLS="unknown transport-bitswap" ipfs daemon
+```
+
+### `IPFS_CONTENT_BLOCKING_DISABLE`
+
+Disables the content-blocking subsystem. No denylists will be loaded and no content will be blocked.
+
+See the [Content blocking guide](/guides/content-blocking) for details on how content blocking works.
+
+### `IPFS_DIST_PATH`
+
+IPFS content path from which Kubo fetches repo migrations when launched with `--migrate`. Defaults to a version-specific hardcoded path (`migrations.CurrentIpfsDist`).
+
+### `IPFS_WAIT_REPO_LOCK`
+
+Duration to wait for the repo lock when another process holds it. Accepts Go duration strings (e.g., `15s`, `1m`).
+
+```bash
+IPFS_WAIT_REPO_LOCK="15s" ipfs daemon
+```
+
+Without this variable, Kubo fails immediately if the lock is unavailable.
+
+## Resource manager
+
+### `LIBP2P_RCMGR`
+
+Forces the libp2p resource manager on (`1`) or off (`0`), overriding the `Swarm.ResourceMgr.Enabled` config value.
+
+| | |
+|---|---|
+| **Default** | Not set (uses config file) |
+
+```bash
+# Force the resource manager on regardless of config
+LIBP2P_RCMGR=1 ipfs daemon
+
+# Force it off for debugging
+LIBP2P_RCMGR=0 ipfs daemon
+```
+
+### `LIBP2P_DEBUG_RCMGR`
+
+Enables resource manager tracing and writes the trace to `rcmgr.json.gz` in the current directory.
+
+| | |
+|---|---|
+| **Default** | Disabled (not set) |
+
+See [Resource management](/operations/resource-management) for interpreting the trace output.
+
+## Telemetry
+
+### `IPFS_TELEMETRY`
+
+Controls the behavior of the telemetry plugin.
+
+| Value | Effect |
+|---|---|
+| `on` | Enables telemetry collection |
+| `off` | Disables telemetry collection |
+| `auto` | Logs an informational message, then enables telemetry after 15 minutes. Used on first run when not set. |
+
+```bash
+export IPFS_TELEMETRY="off"
+```
+
+The mode can also be set via config at `Plugins.Plugins.telemetry.Config.Mode`.
+
+## Proxy settings
+
+Kubo respects Go's standard `http.ProxyFromEnvironment` for all outbound HTTP requests, including:
+
+- RPC client connections to a remote daemon
+- Delegated HTTP routing (`Routing.DelegatedRouters`)
+- HTTP block retrieval against trustless gateways
+- AutoConf fetch and AutoTLS certificate issuance
+- libp2p WebSocket (`/wss`) outbound dials
+
+### `HTTPS_PROXY`
+
+Proxy for outbound `https://` requests and `/wss` WebSocket peer dials.
+
+Accepted forms:
+- `http://host:port` — plain HTTP proxy; TLS connections tunnel through `CONNECT`
+- `https://host:port` — proxy itself reached over TLS (requires Kubo 0.41+)
+- `http://user:pass@host:port` — Basic auth
+
+```bash
+HTTPS_PROXY=http://proxy.local:8080 ipfs daemon
+```
+
+### `HTTP_PROXY`
+
+Same as `HTTPS_PROXY`, applied to `http://` URLs and `/ws` WebSocket peer dials.
+
+### `NO_PROXY`
+
+Comma-separated list of hostnames, domain suffixes (prefixed with `.`), or CIDR blocks that bypass both `HTTP_PROXY` and `HTTPS_PROXY`.
+
+```bash
+NO_PROXY="localhost,127.0.0.1,.internal" HTTPS_PROXY=http://proxy.local:8080 ipfs daemon
+```
+
+<Note>
+  Proxy settings affect outbound connections only. Inbound listeners (gateway, RPC API) are not affected. Direct libp2p transports (TCP, QUIC, WebTransport, WebRTC) do not use a proxy.
+</Note>
+
+## Tracing (OpenTelemetry)
+
+Kubo supports OpenTelemetry tracing. Configure the OTLP exporter using standard OpenTelemetry SDK environment variables:
+
+```bash
+# Export traces to a local collector
+OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318" ipfs daemon
+```
+
+For full tracing configuration options, see the [boxo tracing documentation](https://github.com/ipfs/boxo/blob/main/docs/tracing.md).
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Config file settings and how to apply them.
+  </Card>
+  <Card title="Debug and troubleshoot" icon="bug" href="/operations/debug-troubleshoot">
+    Changing log levels and gathering diagnostic data.
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Tune libp2p resource limits with LIBP2P_RCMGR.
+  </Card>
+  <Card title="Content blocking" icon="shield" href="/guides/content-blocking">
+    Denylist configuration and IPFS_CONTENT_BLOCKING_DISABLE.
+  </Card>
+</CardGroup>

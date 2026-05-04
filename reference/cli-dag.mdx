@@ -1,0 +1,272 @@
+---
+title: "ipfs dag — IPLD DAG commands reference"
+description: "Reference for ipfs dag: put, get, resolve, stat, import, and export IPLD DAG nodes with codec and CID options for dag-cbor, dag-json, and raw."
+---
+
+The `ipfs dag` command group lets you work directly with IPLD (InterPlanetary Linked Data) nodes at the block level, independent of the UnixFS layer that `ipfs add` and `ipfs cat` use. You can store arbitrary IPLD data using any supported codec, traverse DAGs by path, inspect statistics, and move entire DAG structures in and out of the node as CAR (Content Addressable aRchive) files.
+
+<Note>
+`ipfs dag` is intended to replace the older `ipfs object` command for most use cases.
+</Note>
+
+## Codecs
+
+The following codecs are commonly used with `dag put` and `dag get`:
+
+| Codec | Description |
+|-------|-------------|
+| `dag-json` | Human-readable JSON-based IPLD codec (default input) |
+| `dag-cbor` | Compact binary CBOR-based IPLD codec (default store) |
+| `dag-pb` | Protocol Buffers codec used by UnixFS |
+| `raw` | Raw bytes with no structure |
+
+---
+
+## ipfs dag put
+
+Add an IPLD node to IPFS. Reads the input, decodes it from `--input-codec`, re-encodes it with `--store-codec`, and stores the resulting block.
+
+```bash
+ipfs dag put [flags] <object-data>
+```
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--input-codec` | `dag-json` | Codec the input data is encoded in |
+| `--store-codec` | `dag-cbor` | Codec used to encode the stored block |
+| `--hash` | `Import.HashFunction` | Hash function for the CID (e.g. `sha2-256`, `blake3`) |
+| `--pin` | false | Pin this node after adding |
+| `--allow-big-block` | false | Allow blocks larger than 1 MiB (use with caution) |
+
+### Examples
+
+<CodeGroup>
+
+```bash put from stdin (dag-json → dag-cbor)
+echo '{"hello":"world"}' | ipfs dag put
+# bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa
+```
+
+```bash put from a file
+ipfs dag put --input-codec=dag-json --store-codec=dag-cbor node.json
+```
+
+```bash store as dag-json
+echo '{"count":42}' | ipfs dag put --store-codec=dag-json
+```
+
+```bash pin while putting
+echo '{"key":"value"}' | ipfs dag put --pin
+```
+
+</CodeGroup>
+
+---
+
+## ipfs dag get
+
+Fetch a DAG node from IPFS and print it in the specified codec format.
+
+```bash
+ipfs dag get [--output-codec <codec>] <ref>
+```
+
+The `<ref>` can be a CID or an IPFS path including sub-path segments (e.g. `/ipfs/<cid>/field/subfield`).
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--output-codec` | `dag-json` | Codec to use when serialising the output |
+
+### Examples
+
+<CodeGroup>
+
+```bash get a node as dag-json
+ipfs dag get bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa
+# {"hello":"world"}
+```
+
+```bash traverse by path
+ipfs dag get bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa/hello
+# "world"
+```
+
+```bash output as dag-cbor (raw bytes)
+ipfs dag get --output-codec=dag-cbor bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa | xxd | head
+```
+
+</CodeGroup>
+
+---
+
+## ipfs dag resolve
+
+Resolve an IPLD path to the block that contains the final link, and return the remaining path segment if any.
+
+```bash
+ipfs dag resolve <ref>
+```
+
+This is useful for determining which block a deeply-nested path points to, or for converting an IPNS path to an immutable CID.
+
+### Examples
+
+```bash
+ipfs dag resolve /ipns/k51qzi5uqu5dh9ihj.../some/path
+# bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa some/remaining
+
+ipfs dag resolve bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa/hello
+# bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa
+```
+
+---
+
+## ipfs dag stat
+
+Fetch a DAG and report size and block count statistics. Duplicate blocks are counted only once.
+
+```bash
+ipfs dag stat [--progress | -p] <root>...
+```
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--progress` | `-p` | auto | Show progress on stderr. Auto-detected when stderr is a terminal |
+
+### Example
+
+```bash
+ipfs dag stat bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4ycj3jgrh3jwolpsa
+
+# CID                                           Blocks          Size
+# bafyreiczsmdxixy2fy6mkfr4axe2cmjluxoq5qpz4  1               13
+
+# Summary
+# Total Size: 13 (13 B)
+# Unique Blocks: 1
+# Shared Size: 0 (0 B)
+# Ratio: 0.000000
+```
+
+---
+
+## ipfs dag import
+
+Import blocks from one or more `.car` (Content Addressable aRchive) files. Root CIDs listed in the CAR headers are pinned by default.
+
+```bash
+ipfs dag import [flags] <path>...
+```
+
+<Note>
+All blocks in the CAR file are imported, not only those reachable from the roots. Blocks not reachable from a pinned root may be garbage collected later. Both CARv1 and CARv2 formats are supported.
+</Note>
+
+### Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--pin-roots` | true | Pin the root CIDs from the CAR header after importing |
+| `--silent` | false | Suppress all output |
+| `--stats` | false | Print a block count and byte total after import |
+| `--allow-big-block` | false | Allow blocks larger than 1 MiB |
+| `--fast-provide-root` | `Import.FastProvideRoot` | Immediately announce root CIDs to the DHT |
+| `--fast-provide-dag` | `Import.FastProvideDAG` | Walk and announce the full DAG according to `Provide.Strategy` |
+| `--fast-provide-wait` | `Import.FastProvideWait` | Block until the provide completes before returning |
+
+### Example
+
+```bash
+# Import a CAR file and pin its roots
+ipfs dag import archive.car
+# Pinned root  bafyreic...  success
+
+# Import with stats, without pinning
+ipfs dag import --pin-roots=false --stats archive.car
+# Imported 42 blocks (123456 bytes)
+
+# Import from stdin
+cat archive.car | ipfs dag import
+```
+
+---
+
+## ipfs dag export
+
+Export a DAG rooted at a given CID as a CARv1 stream on stdout.
+
+```bash
+ipfs dag export [--progress | -p] <root>
+```
+
+Blocks are output in depth-first, first-seen traversal order.
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--progress` | `-p` | auto (TTY) | Display progress on stderr |
+
+### Example
+
+```bash
+# Export a DAG to a CAR file
+ipfs dag export QmZULkCELmmk5XNfCgTnCyFgAVxBRBXyDHGGMVoLFLiXEN > archive.car
+
+# Round-trip: export then re-import
+ipfs dag export bafyreic... | ipfs dag import
+```
+
+---
+
+## Round-trip workflow
+
+<Steps>
+  <Step title="Create a DAG node">
+    ```bash
+    echo '{"name":"Alice","scores":[10,20,30]}' | ipfs dag put
+    # bafyreiag4t2ux7ltwpjqr6etizqnq4m4dw5grbp4qlkzdkcwlnr3m6fmq
+    ```
+  </Step>
+  <Step title="Retrieve a field by path">
+    ```bash
+    ipfs dag get bafyreiag4t2ux7ltwpjqr6etizqnq4m4dw5grbp4qlkzdkcwlnr3m6fmq/name
+    # "Alice"
+    ```
+  </Step>
+  <Step title="Check its stats">
+    ```bash
+    ipfs dag stat bafyreiag4t2ux7ltwpjqr6etizqnq4m4dw5grbp4qlkzdkcwlnr3m6fmq
+    ```
+  </Step>
+  <Step title="Export and archive">
+    ```bash
+    ipfs dag export bafyreiag4t2ux7ltwpjqr6etizqnq4m4dw5grbp4qlkzdkcwlnr3m6fmq > node.car
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="CLI overview" icon="terminal" href="/reference/cli-overview">
+    All top-level commands and global flags
+  </Card>
+  <Card title="Pin commands" icon="thumbtack" href="/reference/cli-pin">
+    Manage pins to keep DAG nodes available
+  </Card>
+  <Card title="Content addressing" icon="link" href="/concepts/content-addressing">
+    How CIDs and IPLD link data structures together
+  </Card>
+  <Card title="RPC API" icon="code" href="/reference/rpc-api">
+    HTTP API equivalents for all dag operations
+  </Card>
+</CardGroup>

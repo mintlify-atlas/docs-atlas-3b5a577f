@@ -1,0 +1,250 @@
+---
+title: "Monitor Kubo with Prometheus metrics"
+description: "Scrape Kubo's Prometheus endpoint, understand DHT, gateway, and HTTP metrics, profile with pprof, and set up OpenTelemetry tracing for production."
+keywords: ["kubo", "ipfs", "prometheus", "metrics", "monitoring", "pprof", "opentelemetry", "grafana"]
+---
+
+Kubo exposes a Prometheus-compatible metrics endpoint and pprof profiling endpoints on the RPC API port. These are the primary tools for understanding what your node is doing in production.
+
+## Prometheus metrics endpoint
+
+By default, Kubo exposes all metrics at:
+
+```
+http://127.0.0.1:5001/debug/metrics/prometheus
+```
+
+This endpoint includes:
+
+- Standard [Prometheus Go client metrics](https://prometheus.io/docs/guides/go-application/) (GC, goroutines, memory, etc.)
+- Kubo-specific metrics listed in this document
+- OpenTelemetry metrics automatically bridged from any instrumented components
+
+<Note>
+  Some metrics (particularly gateway and HTTP metrics) only appear after the first relevant event occurs, such as the first HTTP request being processed.
+</Note>
+
+### Prometheus scrape configuration
+
+Add the following to your `prometheus.yml` to scrape Kubo:
+
+```yaml
+scrape_configs:
+  - job_name: "kubo"
+    static_configs:
+      - targets: ["127.0.0.1:5001"]
+    metrics_path: "/debug/metrics/prometheus"
+    scrape_interval: 15s
+```
+
+If you need to expose the metrics endpoint on a different address (for example, to a Prometheus server on another host), use a reverse proxy or SSH tunnel rather than binding `Addresses.API` to a public interface.
+
+## DHT RPC metrics
+
+Metrics from `go-libp2p-kad-dht` for DHT RPC operations:
+
+### Inbound RPC metrics
+
+| Metric | Type | Description |
+|---|---|---|
+| `rpc_inbound_messages_total` | Counter | Total messages received per RPC |
+| `rpc_inbound_message_errors_total` | Counter | Total errors for received messages |
+| `rpc_inbound_bytes_[bucket\|sum\|count]` | Histogram | Distribution of received bytes per RPC |
+| `rpc_inbound_request_latency_[bucket\|sum\|count]` | Histogram | Latency distribution for inbound RPCs |
+
+### Outbound RPC metrics
+
+| Metric | Type | Description |
+|---|---|---|
+| `rpc_outbound_messages_total` | Counter | Total messages sent per RPC |
+| `rpc_outbound_message_errors_total` | Counter | Total errors for sent messages |
+| `rpc_outbound_requests_total` | Counter | Total requests sent |
+| `rpc_outbound_request_errors_total` | Counter | Total errors for sent requests |
+| `rpc_outbound_bytes_[bucket\|sum\|count]` | Histogram | Distribution of sent bytes per RPC |
+| `rpc_outbound_request_latency_[bucket\|sum\|count]` | Histogram | Latency distribution for outbound RPCs |
+
+## Provide metrics
+
+Kubo exposes different provide metrics depending on whether the legacy or DHT sweep-based provider is active.
+
+### Legacy provider (when `Provide.DHT.SweepEnabled=false`)
+
+| Metric | Type | Description |
+|---|---|---|
+| `provider_reprovider_provide_count` | Counter | Total successful provide operations since node startup |
+| `provider_reprovider_reprovide_count` | Counter | Total reprovide sweep operations since node startup |
+
+### DHT provider (when `Provide.DHT.SweepEnabled=true`)
+
+| Metric | Type | Description |
+|---|---|---|
+| `provider_provides_total` | Counter | Total successful provide operations since startup (includes both one-time and periodic provides on `Provide.DHT.Interval`) |
+
+<Tip>
+  Enable debug logging for DHT provider activity with `GOLOG_LOG_LEVEL=dht/provider=debug`. These metrics are exposed by `go-libp2p-kad-dht`.
+</Tip>
+
+## Gateway metrics
+
+Gateway metrics appear after the first HTTP request is processed. They are specific to the [IPFS Gateway](https://specs.ipfs.tech/http-gateways/) endpoints.
+
+### HTTP response metrics
+
+| Metric | Type | Description |
+|---|---|---|
+| `ipfs_http_gw_responses_total{code}` | Counter | Total HTTP responses by status code |
+| `ipfs_http_gw_retrieval_timeouts_total{code,truncated}` | Counter | Requests that timed out during content retrieval |
+| `ipfs_http_gw_concurrent_requests` | Gauge | Number of requests currently being processed |
+
+**Tuning with gateway metrics:**
+
+- Compare `ipfs_http_gw_retrieval_timeouts_total` with `ipfs_http_gw_responses_total{code="200"}` to find timeout rates.
+- Many 504 responses may indicate routing problems — check provider availability using `https://check.ipfs.network/`.
+- `truncated=true` in `ipfs_http_gw_retrieval_timeouts_total` means the transfer stalled mid-file.
+- Monitor `ipfs_http_gw_concurrent_requests` to tune `Gateway.MaxConcurrentRequests`.
+
+### Blockstore cache metrics
+
+| Metric | Type | Description |
+|---|---|---|
+| `ipfs_http_blockstore_cache_hit` | Counter | Global block cache hits |
+| `ipfs_http_blockstore_cache_requests` | Counter | Global block cache requests |
+
+### Backend metrics
+
+| Metric | Type | Description |
+|---|---|---|
+| `ipfs_gw_backend_api_call_duration_seconds_[bucket\|sum\|count]{backend_method}` | Histogram | Time spent in IPFSBackend API calls, labeled by method |
+
+## Generic HTTP server metrics
+
+<Tip>
+  These generic HTTP metrics are less granular than the gateway-specific metrics. For detailed gateway monitoring, use the `ipfs_http_gw_*` metrics above. For non-gateway HTTP metrics, consider placing a reverse proxy in front of Kubo.
+</Tip>
+
+### Core HTTP metrics (`ipfs_http_*`)
+
+| Metric | Type | Description |
+|---|---|---|
+| `ipfs_http_requests_total{method,code,handler}` | Counter | Total HTTP requests (legacy; gateway traffic now uses `ipfs_http_gw_*`) |
+| `ipfs_http_request_duration_seconds[_sum\|_count]{handler}` | Summary | Request processing duration |
+| `ipfs_http_request_size_bytes[_sum\|_count]{handler}` | Summary | Request body sizes |
+| `ipfs_http_response_size_bytes[_sum\|_count]{handler}` | Summary | Response body sizes |
+
+### HTTP server metrics (`http_server_*`)
+
+These metrics cover all handlers — gateway, API commands, and others:
+
+| Metric | Type | Description |
+|---|---|---|
+| `http_server_request_body_size_bytes_[bucket\|count\|sum]` | Histogram | Distribution of request body sizes |
+| `http_server_request_duration_seconds_[bucket\|count\|sum]` | Histogram | Distribution of request processing times |
+| `http_server_response_body_size_bytes_[bucket\|count\|sum]` | Histogram | Distribution of response body sizes |
+
+All handlers include a `server_domain` label:
+
+- Gateway and hostname gateway handlers: grouped by matching `Gateway.PublicGateways` domain suffix (e.g., `dweb.link`, `ipfs.io`). Unmatched hosts are labeled `localhost`, `loopback`, or `other`.
+- RPC API handler: labeled `api`
+- libp2p gateway handler: labeled `libp2p`
+
+<Note>
+  The `server_address` label from `otelhttp` is dropped to prevent cardinality explosion on subdomain gateways where each unique `Host` header would otherwise create a new time series.
+</Note>
+
+## OpenTelemetry metadata
+
+Kubo uses Prometheus for metrics for historical reasons, but OpenTelemetry metrics are automatically bridged to the same endpoint:
+
+| Metric | Description |
+|---|---|
+| `otel_scope_info` | Information about instrumentation libraries producing metrics |
+| `target_info` | Service metadata including version and instance information |
+
+## pprof profiling endpoints
+
+Kubo exposes Go's standard pprof endpoints on the RPC API port:
+
+```bash
+# 30-second CPU profile
+curl http://localhost:5001/debug/pprof/profile > cpu.prof
+
+# Heap memory snapshot
+curl http://localhost:5001/debug/pprof/heap > heap.prof
+
+# Goroutine dump
+curl "http://localhost:5001/debug/pprof/goroutine?debug=2" > goroutines.txt
+
+# All variables and memory stats (JSON)
+curl http://localhost:5001/debug/vars > vars.json
+```
+
+Analyze CPU and heap profiles with `go tool pprof`:
+
+```bash
+go tool pprof cpu.prof
+# Then use: web, top, list <function>
+```
+
+For a comprehensive diagnostic bundle ready to attach to a bug report:
+
+```bash
+ipfs diag profile
+```
+
+This command collects goroutine dumps, CPU profiles, heap traces, memory stats, and system information, then packages them into a zip file.
+
+## Resource manager metrics
+
+The libp2p resource manager exposes detailed metrics for every scope. Look for metrics prefixed with `rcmgr_` in the Prometheus endpoint:
+
+```bash
+curl -s http://127.0.0.1:5001/debug/metrics/prometheus | grep rcmgr_
+```
+
+Pre-built [Grafana dashboards](https://github.com/libp2p/go-libp2p/tree/master/p2p/host/resource-manager/obs/grafana-dashboards) are available for visualizing resource manager data. Import them into any Grafana instance connected to your Prometheus server.
+
+## OpenTelemetry tracing
+
+Kubo supports distributed tracing via OpenTelemetry. Tracing is experimental and disabled by default.
+
+Configure an OTLP exporter using standard OpenTelemetry environment variables:
+
+```bash
+# Export traces to a local Jaeger or Tempo instance
+OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318" ipfs daemon
+```
+
+Alternatively, write traces to a file using `GOLOG_TRACING_FILE`:
+
+```bash
+GOLOG_TRACING_FILE=/tmp/ipfs-trace.json ipfs daemon
+```
+
+Or stream the trace log at runtime:
+
+```bash
+ipfs log tail
+```
+
+<Warning>
+  Enabling tracing affects performance. Use it for short diagnostic sessions, not continuously in production.
+</Warning>
+
+For full tracing configuration, see the [boxo tracing documentation](https://github.com/ipfs/boxo/blob/main/docs/tracing.md).
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Debug and troubleshoot" icon="bug" href="/operations/debug-troubleshoot">
+    Collecting diagnostic profiles and interpreting pprof output.
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Understanding and configuring rcmgr_* resource manager limits.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Gateway.RetrievalTimeout and other performance-related config.
+  </Card>
+  <Card title="Gateway guide" icon="globe" href="/guides/gateway">
+    Running a production gateway and interpreting gateway metrics.
+  </Card>
+</CardGroup>

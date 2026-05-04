@@ -1,0 +1,188 @@
+---
+title: "Serve IPFS content via Kubo's HTTP Gateway"
+description: "Learn how to configure and run Kubo's HTTP Gateway for path, subdomain, and trustless content retrieval in development and production."
+---
+
+Kubo's built-in HTTP gateway bridges the traditional web and IPFS, letting browsers and tools fetch content-addressed data over standard HTTP. The gateway follows the [IPFS Gateway Specifications](https://specs.ipfs.tech/http-gateways/) and is continuously tested with the [Gateway Conformance Test Suite](https://github.com/ipfs/gateway-conformance).
+
+## Path gateway vs. subdomain gateway
+
+By default, Kubo runs two gateway modes on the same port 8080:
+
+- **Path gateway** at `http://127.0.0.1:8080/` — serves content under `/ipfs/<cid>` and `/ipns/<name>` paths. All responses share a single origin, which makes it unsuitable for hosting web apps but ideal for file downloads and verifiable/trustless retrieval.
+- **Subdomain gateway** at `http://localhost:8080/` — each content root gets its own web origin (e.g., `http://<cid>.ipfs.localhost:8080/`), enabling proper isolation of `localStorage`, cookies, and session data between sites.
+
+<Warning>
+**Use the subdomain gateway (`localhost`) for browsing websites, web apps, and dapps in a browser.** Each content root gets its own [web origin](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy), isolating `localStorage`, cookies, and session data between sites.
+
+**Use the path gateway (`127.0.0.1`) for file retrieval only.** Path gateways are suited for downloading files or fetching verifiable content, but lack origin isolation — all content shares the same origin.
+</Warning>
+
+## Public gateways
+
+The IPFS Foundation provides public gateways as public goods infrastructure:
+
+| Gateway | URL | Type |
+|---|---|---|
+| ipfs.io | `https://ipfs.io/ipfs/<cid>` | Path |
+| dweb.link | `https://<cid>.ipfs.dweb.link` | Subdomain |
+| trustless-gateway.link | `https://trustless-gateway.link` | Trustless only |
+
+A community-maintained list of third-party public gateways is available at https://ipfs.github.io/public-gateway-checker/.
+
+## Configuration
+
+Gateway behavior is controlled by the `Gateway.*` family of config options. Use `ipfs config` to set them, or edit `~/.ipfs/config` directly.
+
+### Common options
+
+```json
+{
+  "Gateway": {
+    "NoFetch": false,
+    "NoDNSLink": false,
+    "DeserializedResponses": true,
+    "RetrievalTimeout": "30s",
+    "MaxRequestDuration": "1h",
+    "MaxConcurrentRequests": 0,
+    "HTTPHeaders": {
+      "Access-Control-Allow-Origin": ["*"]
+    }
+  }
+}
+```
+
+| Option | Description |
+|---|---|
+| `Gateway.NoFetch` | When `true`, the gateway only serves locally available blocks and will not fetch from the network. |
+| `Gateway.NoDNSLink` | Disables DNSLink resolution on the gateway. |
+| `Gateway.DeserializedResponses` | When `false`, restricts the gateway to trustless (verifiable) responses only. |
+| `Gateway.RetrievalTimeout` | Timeout for individual data writes during retrieval. Resets on each write — catches stalled transfers. |
+| `Gateway.MaxRequestDuration` | Hard deadline for an entire request. Default is `1h`. Catches cases where other timeouts fail to fire. |
+| `Gateway.MaxConcurrentRequests` | Limits simultaneous gateway requests to protect against traffic spikes. `0` means unlimited. |
+
+### Exposing a public gateway
+
+To make your gateway accessible at a custom hostname, define it in `Gateway.PublicGateways`:
+
+```json
+{
+  "Gateway": {
+    "PublicGateways": {
+      "example.org": {
+        "Paths": ["/ipfs", "/ipns"],
+        "UseSubdomains": true,
+        "NoDNSLink": false
+      }
+    }
+  }
+}
+```
+
+Setting `UseSubdomains: true` enables the subdomain gateway pattern (`<cid>.ipfs.example.org`), providing proper origin isolation.
+
+### Adjusting log level
+
+To debug gateway issues, increase the log level at runtime:
+
+```bash
+ipfs log level core/server debug
+```
+
+## Running behind a reverse proxy
+
+When placing Kubo behind a reverse proxy such as nginx, the original `Host` header **must** be forwarded. Kubo uses it to match configured hostnames and detect subdomain gateway patterns like `{cid}.ipfs.example.org`.
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+
+    # Include wildcard to match subdomain gateway requests.
+    # The dot prefix matches both apex domain and all subdomains.
+    server_name .example.org;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+
+        # Forward the original Host header to Kubo.
+        # Without this, PublicGateways configuration will not work.
+        proxy_set_header Host $host;
+
+        # X-Forwarded-Proto is required for correct behavior:
+        # - Redirects use https:// when set to "https"
+        # - DNSLink names are inlined for subdomain gateways
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $host;
+    }
+}
+```
+
+Common mistakes to avoid:
+
+- **Missing wildcard in `server_name`:** Using only `server_name example.org;` will not match subdomain requests like `{cid}.ipfs.example.org`. Always use `.example.org` or explicitly include `*.example.org`.
+- **Wrong `Host` header value:** `proxy_set_header Host $proxy_host;` sends the backend address (`127.0.0.1:8080`) instead of the original hostname. Always use `$host`.
+- **Missing `Host` header entirely:** If `proxy_set_header Host` is omitted, nginx defaults to `$proxy_host`, which breaks gateway routing.
+
+## Trustless and verifiable retrieval
+
+Content can be retrieved in a verifiable form by requesting a specific content type. This allows clients to verify integrity without trusting the gateway.
+
+Use the `Accept` header or `?format=` query parameter:
+
+```bash
+# Fetch a single raw block
+curl -H "Accept: application/vnd.ipld.raw" \
+  http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+
+# Fetch a full DAG as a CAR file
+curl -H "Accept: application/vnd.ipld.car" \
+  "http://127.0.0.1:8080/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi?dag-scope=all"
+
+# Fetch a signed IPNS record
+curl -H "Accept: application/vnd.ipfs.ipns-record" \
+  http://127.0.0.1:8080/ipns/k51qzi5uqu5dip7kq...
+```
+
+The `dag-scope` parameter on CAR requests controls which blocks are included: `all` (entire DAG), `entity` (logical unit like a file), or `block` (single block).
+
+## Production considerations
+
+<Note>
+For production deployments, review the following settings to ensure stability and protect against abuse.
+</Note>
+
+**Timeouts:** Set `Gateway.RetrievalTimeout` to terminate stalled transfers, and `Gateway.MaxRequestDuration` as a fallback deadline (default: 1 hour).
+
+**Rate limiting:** Use `Gateway.MaxConcurrentRequests` to cap simultaneous requests and protect against traffic spikes.
+
+**CDN/Cloudflare:** If using Cloudflare or another CDN with `Gateway.DeserializedResponses` enabled, review `Gateway.MaxRangeRequestFileSize` to avoid excess bandwidth billing from range request bugs.
+
+**Filenames:** When linking directly to a file by CID, add `?filename=` to the URL so browsers use a meaningful filename on download:
+
+```
+https://ipfs.io/ipfs/QmfM2r8seH2GiRaC4esTjeraXEachRt8ZsSeGaWTPLyMoG?filename=hello_world.txt
+```
+
+**Force download:** Append `&download=true` to skip browser rendering and trigger an immediate "Save As" dialog:
+
+```
+https://ipfs.io/ipfs/QmfM2r8seH2GiRaC4esTjeraXEachRt8ZsSeGaWTPLyMoG?filename=hello_world.txt&download=true
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for all Gateway.* config options and recipes.
+  </Card>
+  <Card title="Gateway API reference" icon="code" href="/reference/gateway-api">
+    HTTP Gateway API endpoints and supported content types.
+  </Card>
+  <Card title="Content blocking" icon="shield" href="/guides/content-blocking">
+    Restrict which content your gateway will serve using denylists.
+  </Card>
+  <Card title="Run Kubo in Docker" icon="docker" href="/guides/docker">
+    Deploy a gateway-enabled Kubo node using Docker or Docker Compose.
+  </Card>
+</CardGroup>

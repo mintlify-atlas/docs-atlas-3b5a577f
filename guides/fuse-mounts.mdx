@@ -1,0 +1,243 @@
+---
+title: "Mount IPFS as a filesystem with FUSE"
+description: "Use FUSE to mount /ipfs, /ipns, and /mfs as local filesystems so any application can read and write IPFS content via standard file operations."
+---
+
+Kubo can mount the `/ipfs`, `/ipns`, and `/mfs` namespaces directly into your operating system's filesystem using [FUSE](https://en.wikipedia.org/wiki/Filesystem_in_Userspace). Once mounted, any application — `vim`, `rsync`, `tar`, shell scripts — can read and write IPFS content as if it were a local directory, with no IPFS-specific code required.
+
+The underlying FUSE implementation uses [`hanwen/go-fuse`](https://github.com/hanwen/go-fuse).
+
+<Warning>
+FUSE support in Kubo is **experimental**. It is functional but still evolving. Please report issues at [github.com/ipfs/kubo/issues](https://github.com/ipfs/kubo/issues).
+</Warning>
+
+## Install FUSE
+
+Before mounting, install the FUSE libraries for your operating system.
+
+<Tabs>
+  <Tab title="Linux">
+    Install `fuse3` with your package manager:
+
+    ```bash
+    # Debian / Ubuntu
+    sudo apt-get install fuse3
+
+    # Fedora
+    sudo dnf install fuse3
+
+    # Arch Linux
+    sudo pacman -S fuse3
+    ```
+
+    On some older Linux distributions you may need to add yourself to the `fuse` group for `allow_other` support. If the group does not exist, skip this step:
+
+    ```bash
+    sudo usermod -a -G fuse <username>
+    ```
+
+    Restart your session for the group change to take effect.
+  </Tab>
+  <Tab title="macOS">
+    Install [macFUSE](https://macfuse.github.io/) via Homebrew:
+
+    ```bash
+    brew install --cask macfuse
+    ```
+
+    After installation, open **System Settings > Privacy & Security** and allow the macFUSE kernel extension to load. A reboot may be required.
+
+    Kubo automatically applies these mount options on macOS:
+    - `volname` — shows the filesystem name (ipfs, ipns, mfs) in Finder instead of the generic "macfuse Volume 0"
+    - `noapplexattr` — stops Finder from probing Apple-private extended attributes on every file access
+    - `noappledouble` — prevents macOS from creating `._` resource fork sidecar files that would pollute the DAG
+
+    <Note>
+    macOS has known FUSE limitations including frequent `STATFS` calls and limited notification support that may affect performance. See the [hanwen/go-fuse macOS notes](https://github.com/hanwen/go-fuse#macos-support) for details.
+    </Note>
+  </Tab>
+  <Tab title="FreeBSD">
+    Load the FUSE kernel module:
+
+    ```bash
+    sudo kldload fusefs
+    ```
+
+    To load the module automatically on every boot:
+
+    ```bash
+    echo 'fusefs_load="YES"' | sudo tee -a /boot/loader.conf
+    ```
+  </Tab>
+</Tabs>
+
+## Prepare mountpoints
+
+By default, Kubo mounts at `/ipfs`, `/ipns`, and `/mfs`. Create these directories and grant your user access:
+
+```bash
+sudo mkdir /ipfs /ipns /mfs
+sudo chown <username> /ipfs /ipns /mfs
+```
+
+The mountpoint paths can be changed in config under the [`Mounts`](https://github.com/ipfs/kubo/blob/master/docs/config.md#mounts) section.
+
+## Mount IPFS
+
+Start the daemon with FUSE mounts enabled in a single command:
+
+```bash
+ipfs daemon --mount
+```
+
+If the daemon is already running, mount without restarting:
+
+```bash
+ipfs mount
+```
+
+Once mounted, browse content immediately:
+
+```bash
+ls /ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+cat /ipns/en.wikipedia-on-ipfs.org/wiki/IPFS
+```
+
+### Allow other users access
+
+To let users other than the one running `ipfs daemon` use the mountpoints, enable non-root FUSE mounts in `/etc/fuse.conf`:
+
+```ini
+# /etc/fuse.conf
+user_allow_other
+```
+
+Then set the Kubo config option:
+
+```bash
+ipfs config --json Mounts.FuseAllowOther true
+ipfs daemon --mount
+```
+
+## MFS mountpoint
+
+The `/mfs` mount exposes the Mutable File System (MFS) root as a writable FUSE filesystem. This is the same virtual mutable filesystem used by `ipfs files` commands, letting you manipulate content-addressed data with familiar tools.
+
+Standard operations are fully supported: `fsync`, `ftruncate`, `chmod`, `touch`, rename-over-existing, and more.
+
+```bash
+# Write a file through MFS
+echo "hello IPFS" > /mfs/hello.txt
+
+# Use rsync to sync a directory into IPFS
+rsync -av ./myproject/ /mfs/myproject/
+
+# Retrieve the CID of any file via extended attribute
+getfattr -n ipfs.cid /mfs/hello.txt
+# file: mfs/hello.txt
+# ipfs.cid="bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4"
+```
+
+<Tip>
+New IPFS nodes should run `ipfs config profile apply unixfs-v1-2025` to use CIDv1 with modern defaults. Without this, files default to CIDv0 (base58 `Qm...` hashes).
+</Tip>
+
+## Persisting mode and mtime
+
+By default, IPFS does not persist POSIX mode bits or modification times. When these values are absent from the DAG, FUSE mounts use sensible defaults:
+
+| Mount | Files | Directories |
+|---|---|---|
+| `/ipfs` (read-only) | `0444` | `0555` |
+| `/ipns`, `/mfs` (writable) | `0644` | `0755` |
+
+To persist mode and mtime when writing through FUSE, enable the opt-in config flags:
+
+```bash
+ipfs config --json Mounts.StoreMtime true
+ipfs config --json Mounts.StoreMode true
+```
+
+<Note>
+Enabling `StoreMtime` or `StoreMode` changes the resulting CID even when file content is identical, because mode and mtime are stored in the UnixFS DAG node metadata.
+</Note>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Permission denied or fusermount: user has no write access to mountpoint (Linux)">
+    Verify that `/etc/fuse.conf` is readable by your user:
+
+    ```bash
+    sudo ls -l /etc/fuse.conf
+    # -rw-r----- 1 root fuse 216 Jan  2  2013 /etc/fuse.conf
+    ```
+
+    Check whether the `fuse` group exists:
+
+    ```bash
+    sudo grep -q fuse /etc/group && echo fuse_group_present || echo fuse_group_missing
+    ```
+
+    If the group exists, add your user to it:
+
+    ```bash
+    sudo usermod -G fuse -a <username>
+    ```
+
+    If the group does not exist, create it and set permissions:
+
+    ```bash
+    sudo chgrp fuse /etc/fuse.conf
+    sudo chmod g+r  /etc/fuse.conf
+    ```
+  </Accordion>
+
+  <Accordion title="Mount command crashes and mountpoint gets stuck">
+    Force-unmount the stuck mountpoints:
+
+    ```bash
+    sudo umount /ipfs
+    sudo umount /ipns
+    sudo umount /mfs
+    ```
+  </Accordion>
+
+  <Accordion title="Mounting fails with 'error mounting: could not resolve name'">
+    Your node's IPNS key does not have a directory published yet. Publish one first:
+
+    ```bash
+    mkdir hello/
+    echo 'hello world' > hello/hello.txt
+    ipfs add -rQ ./hello/
+    # bafybeidhkumeonuwkebh2i4fc7o7lguehauradvlk57gzake6ggjsy372a
+
+    ipfs name publish bafybeidhkumeonuwkebh2i4fc7o7lguehauradvlk57gzake6ggjsy372a
+    ```
+  </Accordion>
+
+  <Accordion title="Enable debug logging for FUSE operations">
+    Set `IPFS_FUSE_DEBUG=1` before starting the daemon to log all FUSE operations to stderr:
+
+    ```bash
+    IPFS_FUSE_DEBUG=1 ipfs daemon --mount
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="CLI files reference" icon="file" href="/reference/cli-files">
+    Manage content in the Mutable File System with ipfs files commands.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    All environment variables supported by Kubo, including IPFS_FUSE_DEBUG.
+  </Card>
+  <Card title="Experimental features" icon="flask" href="/extending/experimental-features">
+    Other experimental features available in Kubo.
+  </Card>
+  <Card title="Pinning" icon="pin" href="/guides/pinning">
+    Keep content available on your node with local and remote pins.
+  </Card>
+</CardGroup>

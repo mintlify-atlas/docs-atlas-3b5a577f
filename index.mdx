@@ -1,133 +1,75 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Kubo: IPFS Implementation in Go"
+description: "Kubo is the reference Go implementation of IPFS — run a decentralized node, add and retrieve content by CID, and serve files over HTTP Gateway."
 ---
 
-## Setting up
+Kubo is the first and most widely deployed implementation of [IPFS](https://ipfs.tech). It lets you run a full IPFS node that stores, retrieves, and serves content-addressed data — using a CLI, HTTP RPC API, or HTTP Gateway. Whether you're sharing files, building decentralized applications, or running a public gateway, Kubo is where you start.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Install Kubo" icon="download" href="/install">
+    Install from a prebuilt binary, Docker, or package manager on Linux, macOS, or Windows.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Initialize your node, add your first file, and retrieve it by CID in under 5 minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="CLI Reference" icon="terminal" href="/reference/cli-overview">
+    Full reference for every `ipfs` command, subcommand, and flag.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="HTTP RPC API" icon="code" href="/reference/rpc-api">
+    Control your node programmatically via the HTTP RPC API at `/api/v0/`.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What Kubo provides
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="HTTP Gateway" icon="globe" href="/guides/gateway">
+    Serve IPFS content to web browsers over HTTP — path, subdomain, and trustless modes.
+  </Card>
+  <Card title="Pinning" icon="thumbtack" href="/guides/pinning">
+    Keep content available by pinning CIDs locally or to a remote pinning service.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Tune networking, storage, gateway behavior, and more via `~/.ipfs/config`.
+  </Card>
+  <Card title="Plugins & Extensions" icon="puzzle-piece" href="/extending/plugins">
+    Add custom datastores, IPLD codecs, and daemon behaviors via the plugin system.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started in 3 steps
 
-## Make your content agent ready
+<Steps>
+  <Step title="Install Kubo">
+    Download and install the `ipfs` binary for your platform:
+    ```bash
+    # macOS
+    brew install ipfs
 
-Make your docs work for humans and AI agents alike.
+    # Linux — download from https://dist.ipfs.tech
+    curl -O https://dist.ipfs.tech/kubo/v0.34.0/kubo_v0.34.0_linux-amd64.tar.gz
+    tar -xvzf kubo_v0.34.0_linux-amd64.tar.gz
+    cd kubo && sudo bash install.sh
+    ```
+  </Step>
+  <Step title="Initialize and start your node">
+    ```bash
+    ipfs init
+    ipfs daemon &
+    ```
+    Your node is now running and connected to the IPFS network.
+  </Step>
+  <Step title="Add and retrieve content">
+    ```bash
+    echo "hello IPFS" | ipfs add -q --cid-version 1
+    # bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+    ipfs cat bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+    # hello IPFS
+    ```
+  </Step>
+</Steps>
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  Kubo requires at least 6 GB of RAM and 2 CPU cores for optimal performance. Systems with less memory may experience instability with large pinsets.
+</Note>

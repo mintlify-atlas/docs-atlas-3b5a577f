@@ -1,81 +1,170 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Kubo quickstart: add and retrieve your first IPFS file"
+description: "Initialize your IPFS node, start the daemon, add your first file, retrieve it by CID, and access it via the HTTP Gateway in under 5 minutes."
+keywords: ["kubo", "ipfs", "quickstart", "ipfs init", "ipfs daemon", "ipfs add", "ipfs cat", "cid", "getting started"]
 ---
 
-## Get started in three steps
+This guide walks you through the core Kubo workflow: initialize a node, start the daemon, add a file to IPFS, and retrieve it by its content identifier (CID). By the end you will have a running IPFS node and understand the basic content-addressed data flow.
 
-Get your documentation site running locally and make your first customization.
+Before you begin, [install Kubo](/install) and verify the installation:
 
-### Step 1: Set up your local environment
+```bash
+ipfs version
+```
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+You should see output like:
 
-### Step 2: Deploy your changes
+```
+ipfs version 0.34.0
+```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Initialize your node">
+    Run `ipfs init` to create a new IPFS repository in `~/.ipfs`. This generates a keypair and a peer identity for your node:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    ipfs init
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Expected output:
 
-### Step 3: Go live
+    ```
+    generating ED25519 keypair...done
+    peer identity: 12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    The peer identity is your node's permanent address on the IPFS network, derived from your public key. Your repository is now stored in `~/.ipfs`.
+
+    <Note>
+      To use a different repository location, set the `IPFS_PATH` environment variable before running any `ipfs` command: `export IPFS_PATH=/path/to/your/repo`.
+    </Note>
+  </Step>
+  <Step title="Start the daemon">
+    Start the Kubo daemon. It connects to the IPFS network, starts peer discovery, and listens for incoming connections:
+
+    ```bash
+    ipfs daemon &
+    ```
+
+    After a few seconds you should see:
+
+    ```
+    Daemon is ready
+    ```
+
+    The `&` runs the daemon in the background so you can continue using the same terminal. Your node is now live on the IPFS network.
+
+    <Tip>
+      In production, run the daemon as a system service (for example with systemd) rather than using `&`. This ensures the daemon restarts automatically on reboot and its logs are captured properly. You can stop a running daemon gracefully with `ipfs shutdown`.
+    </Tip>
+  </Step>
+  <Step title="Add content to IPFS">
+    Add any content to IPFS using `ipfs add`. Kubo computes the CID from the content itself, stores the data in your local repository, and announces the CID to the network.
+
+    Add a string of text:
+
+    ```bash
+    echo "hello IPFS" | ipfs add -q --cid-version 1
+    ```
+
+    Expected output:
+
+    ```
+    bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+    ```
+
+    The output is the CID — a cryptographic fingerprint of your content. The `-q` flag suppresses extra output and `--cid-version 1` uses the modern CIDv1 format (base32-encoded). To add a file:
+
+    ```bash
+    ipfs add --cid-version 1 myfile.txt
+    ```
+
+    To add a directory recursively:
+
+    ```bash
+    ipfs add -r --cid-version 1 myfolder/
+    ```
+
+    Run `ipfs add --help` to see all available options.
+  </Step>
+  <Step title="Retrieve content by CID">
+    Retrieve the content using its CID with `ipfs cat`:
+
+    ```bash
+    ipfs cat bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+    ```
+
+    Expected output:
+
+    ```
+    hello IPFS
+    ```
+
+    Kubo checks your local repository first. If the content is not local, it queries the DHT for peers that have it and fetches the blocks from them. The CID guarantees that the content you receive is exactly what was added, regardless of where it came from.
+  </Step>
+  <Step title="Access content via the HTTP Gateway">
+    Kubo runs a local HTTP Gateway at `http://127.0.0.1:8080`. You can retrieve any IPFS content via a standard HTTP request:
+
+    ```bash
+    curl http://127.0.0.1:8080/ipfs/bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+    ```
+
+    Expected output:
+
+    ```
+    hello IPFS
+    ```
+
+    This is useful for serving IPFS content to web browsers and HTTP clients without requiring them to run an IPFS node. Your content is also accessible via public gateways — for example, `https://ipfs.io/ipfs/<cid>` — once your node has announced the CID to the DHT.
+  </Step>
+  <Step title="Explore the WebUI">
+    Kubo includes a browser-based dashboard for managing your node. Open it while the daemon is running:
+
+    ```
+    http://127.0.0.1:5001/webui
+    ```
+
+    The WebUI shows your node status, connected peers, pinned content, and lets you add files with a drag-and-drop interface.
+  </Step>
+</Steps>
+
+## Quick reference
+
+Here are the most common `ipfs` commands you will use day-to-day:
+
+| Command | Description |
+|---------|-------------|
+| `ipfs init` | Create a new IPFS repository |
+| `ipfs daemon` | Start the IPFS daemon |
+| `ipfs shutdown` | Stop a running daemon gracefully |
+| `ipfs add <file>` | Add a file or directory to IPFS |
+| `ipfs cat <cid>` | Print file content by CID |
+| `ipfs get <cid>` | Download content by CID to a local path |
+| `ipfs pin add <cid>` | Pin a CID to keep it in local storage |
+| `ipfs pin ls` | List locally pinned CIDs |
+| `ipfs swarm peers` | List connected peers |
+| `ipfs id` | Show your node's peer identity and addresses |
+| `ipfs version` | Print the Kubo version |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Content addressing" icon="fingerprint" href="/concepts/content-addressing">
+    Learn how CIDs work and why content-addressing makes data verifiable and location-independent.
+  </Card>
+  <Card title="Pinning" icon="thumbtack" href="/guides/pinning">
+    Keep content available by pinning CIDs locally or to a remote pinning service.
+  </Card>
+  <Card title="HTTP Gateway" icon="globe" href="/guides/gateway">
+    Configure and use Kubo's built-in HTTP Gateway to serve content to browsers.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Tune networking, storage, and gateway behavior via `~/.ipfs/config`.
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli-overview">
+    Full reference for every `ipfs` command, subcommand, and flag.
+  </Card>
+  <Card title="HTTP RPC API" icon="code" href="/reference/rpc-api">
+    Control your node programmatically via the local HTTP RPC API.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

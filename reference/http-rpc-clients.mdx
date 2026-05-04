@@ -1,0 +1,292 @@
+---
+title: "HTTP RPC client libraries for Kubo"
+description: "Official and community-maintained client libraries for Kubo's HTTP RPC API: Go (client/rpc), JavaScript (kubo-rpc-client), and Python (ipfshttpclient)."
+keywords: ["kubo", "rpc client", "go client", "javascript client", "kubo-rpc-client", "ipfshttpclient", "http client"]
+---
+
+Kubo's HTTP RPC API at `http://127.0.0.1:5001/api/v0/` can be accessed from any HTTP client, but using a language-specific library saves you from constructing multipart requests and parsing newline-delimited JSON by hand. Kubo ships an official Go client as part of the repository and publishes an official JavaScript/TypeScript package. Community libraries exist for other languages.
+
+## Official clients
+
+<CardGroup cols={2}>
+  <Card title="Go — client/rpc" icon="code" href="/reference/rpc-api">
+    Ships inside the Kubo repository. Import `github.com/ipfs/kubo/client/rpc`. Implements the full `coreiface.CoreAPI` interface.
+  </Card>
+  <Card title="JavaScript — kubo-rpc-client" icon="js" href="/reference/rpc-api">
+    Published to npm as `kubo-rpc-client`. Supports Node.js and browser environments. TypeScript types included.
+  </Card>
+</CardGroup>
+
+## Go client (`client/rpc`)
+
+The Go client is maintained inside the Kubo repository at `client/rpc`. It implements the [`coreiface.CoreAPI`](https://pkg.go.dev/github.com/ipfs/kubo/core/coreiface#CoreAPI) interface, so code written against the in-process API and code written against the HTTP API are interchangeable.
+
+### Import
+
+```go
+import "github.com/ipfs/kubo/client/rpc"
+```
+
+Add it to your module:
+
+```bash
+go get github.com/ipfs/kubo/client/rpc
+```
+
+### Connecting to the local node
+
+`rpc.NewLocalApi()` reads the API multiaddress from `$IPFS_PATH/api` (defaulting to `~/.ipfs/api`) and connects to the running daemon. No address configuration is needed for the common case.
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/ipfs/kubo/client/rpc"
+)
+
+func main() {
+    // Connect to the local daemon using the address in ~/.ipfs/api
+    node, err := rpc.NewLocalApi()
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+
+    ctx := context.Background()
+
+    // Print the node's peer ID and addresses
+    info, err := node.Key().Self(ctx)
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+    fmt.Println("Peer ID:", info.ID())
+}
+```
+
+To connect to a specific address, use `rpc.NewApi(multiaddr)` or `rpc.NewURLApiWithClient(url, httpClient)`.
+
+### Adding a file
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "strings"
+
+    "github.com/ipfs/boxo/files"
+    "github.com/ipfs/kubo/client/rpc"
+    "github.com/ipfs/kubo/core/coreiface/options"
+)
+
+func main() {
+    node, err := rpc.NewLocalApi()
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+
+    ctx := context.Background()
+
+    // Wrap a reader as a files.Node
+    content := strings.NewReader("Hello, IPFS!")
+    fileNode := files.NewReaderFile(content)
+
+    // Add the file; Pin defaults to true
+    p, err := node.Unixfs().Add(ctx, fileNode, options.Unixfs.Pin(true))
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+    fmt.Println("Added:", p)
+    // Added: /ipfs/bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku
+}
+```
+
+### Pinning by CID
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/ipfs/boxo/path"
+    "github.com/ipfs/go-cid"
+    "github.com/ipfs/kubo/client/rpc"
+)
+
+func main() {
+    node, err := rpc.NewLocalApi()
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+
+    ctx := context.Background()
+
+    c, err := cid.Decode("bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku")
+    if err != nil {
+        fmt.Println(err)
+        return
+    }
+
+    p := path.FromCid(c)
+    if err := node.Pin().Add(ctx, p); err != nil {
+        fmt.Println(err)
+        return
+    }
+    fmt.Println("Pinned:", p)
+}
+```
+
+### Key API surface
+
+The `HttpApi` struct returned by `rpc.NewLocalApi()` exposes these sub-APIs, each corresponding to a group of RPC endpoints:
+
+| Method | Interface | Endpoints used |
+|--------|-----------|----------------|
+| `node.Unixfs()` | `UnixfsAPI` | `/api/v0/add`, `/api/v0/ls` |
+| `node.Block()` | `BlockAPI` | `/api/v0/block/*` |
+| `node.Dag()` | `APIDagService` | `/api/v0/dag/*` |
+| `node.Pin()` | `PinAPI` | `/api/v0/pin/*` |
+| `node.Key()` | `KeyAPI` | `/api/v0/key/*` |
+| `node.Name()` | `NameAPI` | `/api/v0/name/*` |
+| `node.Swarm()` | `SwarmAPI` | `/api/v0/swarm/*` |
+| `node.PubSub()` | `PubSubAPI` | `/api/v0/pubsub/*` |
+| `node.Routing()` | `RoutingAPI` | `/api/v0/routing/*` |
+| `node.Object()` | `ObjectAPI` | `/api/v0/object/*` |
+
+### Adding custom headers
+
+Set headers on the `HttpApi.Headers` field before making calls. This is the correct way to attach an `Authorization` header when `API.Authorizations` is configured:
+
+```go
+node, err := rpc.NewLocalApi()
+if err != nil {
+    log.Fatal(err)
+}
+node.Headers.Set("Authorization", "Bearer secret-token123")
+```
+
+## JavaScript / TypeScript client (`kubo-rpc-client`)
+
+The official JavaScript client is published as [`kubo-rpc-client`](https://github.com/ipfs/js-kubo-rpc-client) on npm. It provides a typed interface to the full `/api/v0` surface and works in both Node.js and browser environments.
+
+### Installation
+
+```bash
+npm install kubo-rpc-client
+```
+
+### Connecting and adding a file
+
+```javascript
+import { create } from 'kubo-rpc-client'
+
+// Connect to the local Kubo daemon (default: http://127.0.0.1:5001)
+const client = create()
+
+// Add a string as a file
+const { cid } = await client.add('Hello, IPFS!')
+console.log('Added CID:', cid.toString())
+// Added CID: bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku
+```
+
+### Connecting to a custom URL
+
+```javascript
+import { create } from 'kubo-rpc-client'
+
+const client = create({
+  url: 'http://127.0.0.1:5001/api/v0',
+  headers: {
+    authorization: 'Bearer secret-token123',
+  },
+})
+```
+
+### Common operations
+
+<CodeGroup>
+
+```javascript pin-add.js
+import { create } from 'kubo-rpc-client'
+import { CID } from 'multiformats/cid'
+
+const client = create()
+const cid = CID.parse('bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku')
+
+// Pin a CID
+await client.pin.add(cid)
+console.log('Pinned:', cid.toString())
+
+// List pins
+for await (const pin of client.pin.ls({ type: 'recursive' })) {
+  console.log(pin.cid.toString(), pin.type)
+}
+```
+
+```javascript cat.js
+import { create } from 'kubo-rpc-client'
+
+const client = create()
+const cid = 'bafkreidtuosuw37f5xmn65b3ksdiikajy7pwjjslzj2lxxz2vc4wdy3zku'
+
+// Stream file contents
+const chunks = []
+for await (const chunk of client.cat(cid)) {
+  chunks.push(chunk)
+}
+const text = Buffer.concat(chunks).toString()
+console.log(text)
+```
+
+```javascript swarm.js
+import { create } from 'kubo-rpc-client'
+
+const client = create()
+
+// List connected peers
+const peers = await client.swarm.peers()
+for (const peer of peers) {
+  console.log(peer.peer.toString(), peer.addr.toString())
+}
+```
+
+</CodeGroup>
+
+## Community clients
+
+The following libraries are maintained by the community. The Kubo team does not provide support for them, but they generally track the `/api/v0` surface.
+
+| Language | Package | Notes |
+|----------|---------|-------|
+| Python | [`ipfshttpclient`](https://github.com/ipfs-shipyard/py-ipfs-http-client) | Wraps the HTTP API; supports `add`, `cat`, `pin`, and more |
+| Rust | [`ipfs-api`](https://github.com/ferristseng/rust-ipfs-api) | Async and blocking flavors available |
+| Java | [`java-ipfs-http-client`](https://github.com/ipfs-shipyard/java-ipfs-http-client) | Plain Java, no framework dependency |
+
+For a full list, see the [IPFS ecosystem directory](https://docs.ipfs.tech/reference/kubo-rpc-cli/).
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="HTTP RPC API reference" icon="terminal" href="/reference/rpc-api">
+    Full endpoint listing with curl examples and response shapes.
+  </Card>
+  <Card title="Gateway API reference" icon="globe" href="/reference/gateway-api">
+    HTTP Gateway paths and content-type negotiation.
+  </Card>
+  <Card title="Node and daemon" icon="server" href="/concepts/node-and-daemon">
+    How the daemon exposes the RPC API and gateway ports.
+  </Card>
+  <Card title="Pinning" icon="pin" href="/guides/pinning">
+    Pin content to prevent garbage collection from removing it.
+  </Card>
+</CardGroup>

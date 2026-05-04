@@ -1,0 +1,182 @@
+---
+title: "Content addressing with CIDs in Kubo"
+description: "Understand how Kubo uses Content Identifiers (CIDs), UnixFS, and IPLD to store and retrieve files in a hash-based, location-independent way."
+keywords: ["cid", "content addressing", "unixfs", "ipld", "mfs", "cid version", "ipfs add", "dag"]
+---
+
+Every piece of data in IPFS is identified not by where it lives, but by what it contains. Kubo computes a cryptographic hash of each block of data and derives a Content Identifier (CID) from that hash. As long as the content is unchanged, the CID is identical on every node in the network — making data self-verifying and location-independent. This page explains how CIDs work, how files are structured internally using UnixFS and IPLD, and how the Mutable File System (MFS) adds a familiar filesystem interface on top.
+
+## Content Identifiers (CIDs)
+
+A CID encodes three pieces of information: the hash function used, the hash digest itself, and a codec that describes how to interpret the data (for example, as a UnixFS node or raw bytes). When you add content to Kubo, the CLI prints the CID:
+
+```bash
+echo "hello IPFS" | ipfs add -q --cid-version 1
+# bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+```
+
+That CID is deterministic: anyone who hashes the same bytes with the same parameters gets the same identifier. You can retrieve the data from any node that has it by supplying the CID:
+
+```bash
+ipfs cat bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+# hello IPFS
+```
+
+### CIDv0 vs CIDv1
+
+Kubo supports two CID versions:
+
+<Tabs>
+  <Tab title="CIDv0 (legacy)">
+    CIDv0 is a bare base58-encoded SHA2-256 multihash. It always starts with `Qm` and is used by default when you do not pass `--cid-version`.
+
+    ```bash
+    echo "hello" | ipfs add -q
+    # QmZULkCELmmk5XNfCgTnCyFgAVNo1Ht8yjSEVnhfAVoUcp
+    ```
+
+    CIDv0 implicitly assumes the dag-pb codec and SHA2-256. It cannot represent other hash functions or codecs.
+  </Tab>
+  <Tab title="CIDv1 (recommended)">
+    CIDv1 is multibase-encoded and explicitly carries the codec and hash function. It is more flexible, human-readable, and the format recommended for all new content.
+
+    ```bash
+    echo "hello" | ipfs add -q --cid-version 1
+    # bafybeibml5uieyxa5tufngvg7fgwbkwvlsuntwbxgdwwm5fhh4rixgqfe
+    ```
+
+    CIDv1 identifiers start with `b` (base32) by default.
+  </Tab>
+</Tabs>
+
+<Tip>
+Use `--cid-version 1` for all new content. CIDv1 is more explicit, supports future hash functions, and is required for subdomain-based gateway isolation. You can make this the default by setting `Import.CidVersion` in your node config:
+
+```bash
+ipfs config --json Import.CidVersion 1
+```
+</Tip>
+
+## UnixFS — how files and directories are stored
+
+Kubo uses the **UnixFS** format to represent files and directories. When you run `ipfs add`, the input is chunked into blocks (default 256 KiB), each block is hashed into a CID, and the blocks are assembled into a directed acyclic graph (DAG). A root CID points to the top of this graph.
+
+<Steps>
+  <Step title="Chunking">
+    The file is split into fixed-size chunks. The default chunker produces 256 KiB blocks. You can control this with `--chunker`:
+
+    ```bash
+    ipfs add --chunker=size-512000 large-file.bin
+    ```
+  </Step>
+  <Step title="Building the DAG">
+    Each chunk is stored as a leaf block. Kubo creates interior nodes (also called link nodes) that reference groups of leaves. The root node of this tree is the CID returned to you.
+  </Step>
+  <Step title="Storing in the blockstore">
+    Every block — leaves and interior nodes alike — is written to the local blockstore under `~/.ipfs/blocks/`. Each file is stored as the hash of its content, so identical blocks are stored only once regardless of which files reference them.
+  </Step>
+</Steps>
+
+### Inspecting the DAG
+
+You can walk the block graph of any CID using `ipfs dag`:
+
+```bash
+# Show the top-level UnixFS node
+ipfs dag get bafybeibml5uieyxa5tufngvg7fgwbkwvlsuntwbxgdwwm5fhh4rixgqfe
+
+# List all blocks that make up a file
+ipfs refs -r bafybeibml5uieyxa5tufngvg7fgwbkwvlsuntwbxgdwwm5fhh4rixgqfe
+```
+
+### Adding directories
+
+`ipfs add -r` wraps a local directory as a UnixFS directory node whose links point to the files inside it:
+
+```bash
+ipfs add -r --cid-version 1 ./my-project
+# added bafybei... my-project/index.html
+# added bafybei... my-project/style.css
+# added bafybei... my-project          ← root CID of the directory
+```
+
+## IPLD — the data model
+
+**IPLD** (InterPlanetary Linked Data) is the underlying data model that makes CID-based linking work across different data formats. Every block in the Kubo blockstore is an IPLD node. UnixFS is one codec on top of IPLD; others include `dag-cbor` (for structured data) and `dag-json`.
+
+You can store and retrieve arbitrary IPLD objects directly:
+
+```bash
+# Put a dag-cbor object
+echo '{"hello":"world"}' | ipfs dag put --input-codec dag-json --store-codec dag-cbor
+# bafyreia...
+
+# Get it back
+ipfs dag get bafyreia...
+# {"hello":"world"}
+```
+
+IPLD enables content-addressed links between objects from different systems, making it possible to build verifiable data structures like commit graphs, file trees, and databases that span multiple nodes.
+
+## MFS — Mutable File System
+
+CIDs are immutable: changing a file produces a new CID. The **Mutable File System (MFS)** is a named filesystem overlay that tracks a mutable root CID for you, giving you a familiar path-based interface without losing content addressing underneath.
+
+<CodeGroup>
+
+```bash Write a file to MFS
+echo "draft content" | ipfs files write --create /docs/draft.txt
+```
+
+```bash Read it back
+ipfs files read /docs/draft.txt
+```
+
+```bash List directory contents
+ipfs files ls /docs
+```
+
+```bash Get the underlying CID of any MFS path
+ipfs files stat /docs/draft.txt
+# CID: bafkrei...
+# Size: 13
+```
+
+</CodeGroup>
+
+MFS paths live only on your local node. When you want to share MFS content with the network, pin the CID returned by `ipfs files stat` and the daemon will announce it:
+
+```bash
+CID=$(ipfs files stat --hash /docs)
+ipfs pin add "$CID"
+```
+
+<AccordionGroup>
+  <Accordion title="How MFS differs from IPNS">
+    MFS is a local convenience layer — it keeps a mutable pointer to a CID root in your repo but does not publish anything to the network automatically. IPNS (InterPlanetary Name System) publishes a signed pointer to a CID under your node's peer ID or a named key, making it resolvable by other peers. Use MFS for local file management and IPNS when you want to publish a stable, human-resolvable name for content that updates over time.
+  </Accordion>
+  <Accordion title="Raw leaves and the --raw-leaves flag">
+    By default, every block in a UnixFS DAG is wrapped in a protobuf envelope. Passing `--raw-leaves` stores leaf blocks as raw bytes without a UnixFS wrapper, which reduces storage overhead for small files. This option is stable but not enabled by default because it changes the resulting CIDs. You can make it the default with `Import.UnixFSRawLeaves`:
+
+    ```bash
+    ipfs config --json Import.UnixFSRawLeaves true
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="The Kubo node and daemon" icon="server" href="/concepts/node-and-daemon">
+    Learn about the repository layout, daemon ports, and the WebUI.
+  </Card>
+  <Card title="How Kubo connects to the network" icon="network" href="/concepts/networking">
+    See how peers discover each other and exchange blocks using Bitswap and the DHT.
+  </Card>
+  <Card title="Pinning content" icon="pin" href="/guides/pinning">
+    Keep content available on your node and prevent it from being garbage-collected.
+  </Card>
+  <Card title="CLI files reference" icon="file" href="/reference/cli-files">
+    Complete reference for ipfs add, ipfs cat, ipfs files, and related commands.
+  </Card>
+</CardGroup>

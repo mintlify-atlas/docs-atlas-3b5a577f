@@ -1,0 +1,247 @@
+---
+title: "Debug and troubleshoot Kubo performance issues"
+description: "Gather Kubo diagnostic profiles, analyze goroutine dumps and CPU profiles, adjust log levels at runtime, and resolve common node issues."
+---
+
+When your Kubo node is behaving unexpectedly — high CPU usage, memory growth, stalled requests, or connectivity problems — a systematic approach to collecting diagnostic data is the fastest way to identify the root cause. This page covers how to gather a complete diagnostic bundle, interpret goroutine dumps and CPU profiles, change log levels without restarting, and resolve common issues.
+
+## Collecting a diagnostic bundle
+
+The fastest way to gather everything needed for a bug report is:
+
+```bash
+ipfs diag profile
+```
+
+This command collects goroutine dumps, a 30-second CPU profile, a heap snapshot, memory statistics, and system information, then packages them into a timestamped zip file in the current directory. Attach the zip file when reporting issues.
+
+### Manual profiling
+
+If you want to investigate yourself, collect each artifact individually from the pprof endpoint (the daemon must be running):
+
+<CodeGroup>
+
+```bash Goroutine dump
+curl "http://localhost:5001/debug/pprof/goroutine?debug=2" > ipfs.stacks
+```
+
+```bash CPU profile (30s)
+curl http://localhost:5001/debug/pprof/profile > ipfs.cpuprof
+```
+
+```bash Heap snapshot
+curl http://localhost:5001/debug/pprof/heap > ipfs.heap
+```
+
+```bash Memory statistics
+curl http://localhost:5001/debug/vars > ipfs.vars
+```
+
+```bash System info
+ipfs diag sys > ipfs.sysinfo
+```
+
+</CodeGroup>
+
+## Adjusting log levels at runtime
+
+You can change log levels without restarting the daemon using `ipfs log level`:
+
+```bash
+# Set the global level
+ipfs log level all debug
+
+# Set a specific subsystem
+ipfs log level provider debug
+ipfs log level dht/provider debug
+
+# List all active subsystems
+ipfs log ls
+```
+
+You can also set levels at startup using the `GOLOG_LOG_LEVEL` environment variable:
+
+```bash
+# Debug the core HTTP server
+GOLOG_LOG_LEVEL="error,core/server=debug" ipfs daemon
+
+# Debug the DHT provider
+GOLOG_LOG_LEVEL="error,provider=debug,dht/provider=debug" ipfs daemon
+```
+
+### Known logger subsystems
+
+The table below lists the most useful subsystems for diagnosing provide/reprovide issues:
+
+| Subsystem | Source | Purpose |
+|-----------|--------|---------|
+| `provider` | kubo `core/node`, boxo `provider` | Provider orchestration, reprovide cycle start/finish, throughput alarms |
+| `dht/provider` | `go-libp2p-kad-dht` | Sweep-based DHT provider (active when `Provide.DHT.SweepEnabled=true`) |
+| `dht/provider/lan` | `go-libp2p-kad-dht` | LAN half of the dual DHT provider |
+| `dsqueue` | `go-dsqueue` | Generic datastore queue used by the legacy provider queue |
+| `core/server` | kubo `core` | HTTP RPC API and Gateway request handling |
+
+To see everything the provide system emits at `debug` level:
+
+```bash
+GOLOG_LOG_LEVEL="provider=debug,dht/provider=debug,dht/provider/lan=debug" ipfs daemon
+```
+
+## Analyzing a goroutine dump
+
+Open `ipfs.stacks` in a text editor. Look for goroutines that have been waiting for more than a minute — they appear with a duration in their header:
+
+```
+goroutine 2306090 [semacquire, 458 minutes]:
+sync.runtime_Semacquire(0xc8222fd3e4)
+    /usr/local/go/src/runtime/sema.go:47 +0x26
+sync.(*Mutex).Lock(0xc8222fd3e0)
+    /usr/local/go/src/sync/mutex.go:83 +0x1c4
+```
+
+Common waiting states and what they mean:
+
+| State | Meaning |
+|-------|---------|
+| `semacquire` | Waiting to acquire a lock or semaphore |
+| `select` | Blocked in a `select` statement — none of the channels have data |
+| `chan receive` / `chan send` | Waiting for a channel operation |
+| `IO wait` | Waiting on a socket or slow filesystem |
+
+A goroutine waiting a few seconds is normal. Goroutines waiting more than a few minutes usually indicate a deadlock or a stalled network operation.
+
+For large goroutine dumps, use [stackparse](https://github.com/whyrusleeping/stackparse) to filter, sort, and summarize them.
+
+## Analyzing a CPU profile
+
+Use `go tool pprof` to analyze the CPU profile:
+
+```bash
+go tool pprof ipfs.cpuprof
+```
+
+Inside the pprof shell:
+
+```
+(pprof) web       # open a flame graph in your browser
+(pprof) top 20    # print top 20 CPU consumers
+(pprof) list <fn> # show annotated source for a function
+```
+
+The `web` command generates an SVG call graph and opens it in your browser — the quickest way to identify hot spots.
+
+## Analyzing memory statistics
+
+The `ipfs.vars` output is JSON and contains memory statistics from Go's `runtime.ReadMemStats`, plus Kubo-specific counters:
+
+```bash
+cat ipfs.vars | python3 -m json.tool | grep -A5 '"memstats"'
+```
+
+Key `MemStats` fields:
+
+| Field | Meaning |
+|-------|---------|
+| `HeapAlloc` | Bytes currently allocated on the heap |
+| `HeapSys` | Bytes reserved from the OS for the heap |
+| `NumGC` | Number of completed GC cycles |
+| `PauseTotalNs` | Total time paused for GC |
+
+High `HeapSys` relative to `HeapAlloc` may indicate heap fragmentation or a large object that was allocated and freed but not returned to the OS.
+
+## Diagnosing stalled content retrieval
+
+If `ipfs get <cid>` or `ipfs cat <cid>` hangs indefinitely:
+
+<Steps>
+  <Step title="Check whether the CID is available on the network">
+    ```bash
+    ipfs routing findprovs <cid>
+    ```
+    If this returns nothing, no peers have announced the CID to the DHT. Use [check.ipfs.network](https://check.ipfs.network/) to verify.
+  </Step>
+  <Step title="Check your node's connectivity">
+    ```bash
+    ipfs swarm peers
+    ```
+    If you have fewer than 10 connected peers, your node may be having NAT traversal problems. Check `ipfs id` to see what addresses are listed.
+  </Step>
+  <Step title="Enable debug logging for Bitswap">
+    ```bash
+    ipfs log level bitswap debug
+    ```
+    Watch the log for WANT messages and whether peers are responding.
+  </Step>
+</Steps>
+
+## Common issues
+
+<AccordionGroup>
+
+<Accordion title="Daemon fails to start: 'repo is locked'">
+  Another `ipfs` process is running and holding the repo lock. Find and stop it:
+
+  ```bash
+  pkill -f "ipfs daemon"
+  ```
+
+  If no daemon is running but the lock file exists, it can be left over from a crash. Remove it:
+
+  ```bash
+  rm ~/.ipfs/repo.lock
+  ```
+</Accordion>
+
+<Accordion title="Out of memory (OOM) crashes">
+  Kubo's memory usage scales with the number of pinned items and connected peers. To reduce memory pressure:
+
+  - Lower `Swarm.ResourceMgr.MaxMemory`
+  - Lower `Swarm.ConnMgr.HighWater`
+  - Apply the `lowpower` config profile: `ipfs config profile apply lowpower`
+  - Large pinsets need approximately 1 GiB of RAM per 20 million items for DHT reproviding
+</Accordion>
+
+<Accordion title="High CPU from reproviding">
+  If the daemon uses high CPU periodically, it is likely reproviding pinned CIDs to the DHT. You can:
+
+  - Check current reprovider stats: `ipfs stats provide`
+  - Adjust the reprovide interval: `ipfs config Reprovider.Interval 48h`
+  - Enable the accelerated DHT client for faster provides: `ipfs config --json Routing.AcceleratedDHTClient true`
+</Accordion>
+
+<Accordion title="'Protected from exceeding resource limits' log messages">
+  These messages mean the libp2p resource manager blocked an incoming connection or stream. See [Resource management](/operations/resource-management) for how to diagnose and adjust limits.
+
+  Quick check:
+
+  ```bash
+  ipfs swarm resources
+  ```
+</Accordion>
+
+<Accordion title="Gateway returning 504 errors">
+  504 means content retrieval timed out. Check:
+
+  - Is the CID available? `ipfs routing findprovs <cid>`
+  - Is the gateway's `RetrievalTimeout` too short? Check with `ipfs config Gateway.RetrievalTimeout`
+  - Are there enough connected peers? `ipfs swarm peers | wc -l`
+</Accordion>
+
+</AccordionGroup>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Metrics and monitoring" icon="chart-bar" href="/operations/metrics-monitoring">
+    Prometheus metrics, pprof endpoints, and OpenTelemetry tracing setup.
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Configure libp2p resource limits and diagnose connection blocking.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    GOLOG_LOG_LEVEL and other runtime behavior variables.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Tune timeouts, connection limits, and other performance-related settings.
+  </Card>
+</CardGroup>

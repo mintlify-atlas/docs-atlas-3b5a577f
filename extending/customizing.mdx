@@ -1,0 +1,98 @@
+---
+title: "Customization options for Kubo and IPFS"
+description: "Compare five approaches to customising Kubo — Boxo, plugins, bespoke extension points, Go plugins, and forking — and pick the right fit."
+---
+
+Kubo is designed to be reused and extended. Whether you want a custom datastore, a new data transfer protocol, allowlist/blocklist logic in Bitswap, or entirely new CLI commands, there are several paths available. This page compares each approach so you can pick the one that best matches your requirements.
+
+## Comparison
+
+|  | [Boxo](#boxo-build-your-own-binary) | [Kubo plugins](#kubo-plugins) | [Bespoke extension points](#bespoke-extension-points) | [Go plugins](#go-plugins) | [Fork](#fork-kubo) |
+|---|---|---|---|---|---|
+| Supported? | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Future-proof? | ✅ | ❌ | ✅ | ❌ | ❌ |
+| Fully customisable? | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Fast to implement? | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Dynamic at runtime? | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Add new commands? | ❌ | ✅ | ❌ | ✅ | ✅ |
+
+## Boxo: build your own binary
+
+The best way to reuse Kubo functionality while staying on a supported, future-proof path is to pick the components you need directly from [Boxo](https://github.com/ipfs/boxo) and compile your own binary.
+
+Boxo is an IPFS component toolbox designed to support custom implementations and applications. It gives you full control over which pieces of IPFS logic you include, without taking on Kubo's full dependency surface. If something you need is missing from Boxo, consider contributing it upstream so the wider community benefits.
+
+<Note>
+  If you are considering Boxo, reach out to the Boxo maintainers early. They can help you scope and plan the work. See the [Boxo FAQ](https://github.com/ipfs/boxo#help) for more information.
+</Note>
+
+**Best for:** teams building a purpose-built IPFS binary that needs precise control over which features are included.
+
+## Kubo plugins
+
+Kubo plugins are a set of Go interfaces you implement and inject into Kubo. They are the recommended approach for most customisation needs because they are fast to implement, support adding new commands, and allow deep customisation of Kubo internals.
+
+A popular example is [go-ds-s3](https://github.com/ipfs/go-ds-s3), which replaces Kubo's default block storage with Amazon S3.
+
+Some plugin types — especially the `fx` plugin — allow such deep customisation that Kubo maintainers cannot guarantee backwards compatibility. You may need to update your plugin when upgrading to a new Kubo release.
+
+**Best for:** adding custom datastores, IPLD formats, daemon extensions, or new commands without changing the public IPFS protocol.
+
+<CardGroup cols={2}>
+  <Card title="Plugin types and installation" icon="puzzle-piece" href="/extending/plugins">
+    Learn about IPLD, Datastore, Daemon, and fx plugin types and how to install or build your own.
+  </Card>
+  <Card title="Boxo on GitHub" icon="github" href="https://github.com/ipfs/boxo">
+    Browse the Boxo library and its building-block packages for IPFS implementations.
+  </Card>
+</CardGroup>
+
+### Kubo binary imports
+
+Instead of patching Kubo source and recompiling, you can import the `cmd/ipfs/kubo` package as a Go dependency and register your plugins in a thin `main` package:
+
+```go
+package main
+
+import (
+    _ "github.com/example/myplugin" // registers the plugin
+    "github.com/ipfs/kubo/cmd/ipfs/kubo"
+)
+
+func main() {
+    kubo.Start(kubo.BuildDefaultEnv)
+}
+```
+
+This gives you a standard Go dependency-update workflow: bump the Kubo dependency version in `go.mod` rather than editing Kubo source and rebuilding from scratch.
+
+## Bespoke extension points
+
+Certain Kubo functionality exposes dedicated extension points that work without modifying the Kubo binary at all. These can be deployed as sidecars or full external services:
+
+- **[Routing v1](https://specs.ipfs.tech/routing/http-routing-v1/)** — delegate content routing to an external HTTP service.
+- **[Pinning Service API](https://github.com/ipfs/pinning-services-api-spec)** — delegate pin management to an external pinning service.
+- **[DNSLink](https://dnslink.dev/)** — delegate name-to-CID mappings to DNS TXT records.
+
+**Best for:** integrating external systems (routing, pinning, naming) without touching Go code. These extension points are stable and future-proof.
+
+## Go plugins
+
+<Warning>
+  Go plugins are not recommended. Kubo is likely to remove support for them in a future release.
+</Warning>
+
+Go's [`plugin` package](https://pkg.go.dev/plugin) allows loading shared libraries into a running Go binary at runtime. Kubo currently supports this mechanism, but it comes with significant practical constraints:
+
+- The plugin must be compiled with the **exact same Go toolchain version**, build flags, and environment variables as the Kubo binary.
+- This means you almost always need to build Kubo and the plugin together, at which point you may as well compile your code directly into Kubo using the [Kubo binary import](#kubo-binary-imports) approach and skip the Go plugin layer entirely.
+
+**Only consider Go plugins if** you have a strong requirement for dynamic loading at runtime and are prepared to manage the build compatibility requirements.
+
+## Fork Kubo
+
+Forking Kubo into your own repository — making your changes and periodically syncing with upstream — is the "nuclear option". It gives you complete freedom to modify any internal behaviour.
+
+The cost is maintenance burden: Kubo maintainers make no backwards compatibility guarantees about internals, so you accept the ongoing risk of adapting your fork to upstream breaking changes.
+
+**Best for:** organisations with significant, long-lived customisations and the engineering capacity to maintain a fork.

@@ -1,0 +1,220 @@
+---
+title: "Manage network resources with Kubo's resource manager"
+description: "Configure Kubo's libp2p resource manager to bound memory, file descriptors, and connections — protecting against bugs, misbehaving peers, and DoS."
+keywords: ["kubo", "ipfs", "resource manager", "libp2p", "ResourceMgr", "ConnMgr", "connection limits", "memory limits"]
+---
+
+Kubo integrates the [libp2p Network Resource Manager](https://github.com/libp2p/go-libp2p/tree/master/p2p/host/resource-manager) to bound the network resources that libp2p can consume. It is enabled by default and protects your node from runaway resource usage caused by bugs in remote peers, misconfiguration, or intentional Denial of Service attacks.
+
+The resource manager is configured under `Swarm.ResourceMgr` in `$IPFS_PATH/config`. Use `ipfs swarm resources` to inspect the limits that are currently active.
+
+## Levels of configuration
+
+There are three ways to configure the resource manager, in order of increasing control:
+
+<Steps>
+  <Step title="Use computed defaults (most users)">
+    With no explicit configuration, Kubo computes sensible limits based on the amount of memory and file descriptors available on the system. These limits automatically scale with the hardware and protect the node in most scenarios.
+  </Step>
+  <Step title="Adjust high-level knobs">
+    Set `Swarm.ResourceMgr.MaxMemory` and `Swarm.ResourceMgr.MaxFileDescriptors` to raise or lower the baseline. All computed limits scale proportionally to these values.
+
+    ```bash
+    # Allow libp2p to use up to 4 GB of memory
+    ipfs config --json Swarm.ResourceMgr.MaxMemory '"4GB"'
+
+    # Allow libp2p to use up to 4096 file descriptors
+    ipfs config --json Swarm.ResourceMgr.MaxFileDescriptors 4096
+    ```
+  </Step>
+  <Step title="Supply override limits (advanced users)">
+    Create `$IPFS_PATH/libp2p-resource-limit-overrides.json` with precise per-scope limits. These values override the computed defaults entirely and are passed directly to go-libp2p.
+
+    See the [go-libp2p Resource Manager README](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md) for the JSON format.
+  </Step>
+</Steps>
+
+## Computed default limits
+
+When using computed defaults, Kubo sets limits at three scopes:
+
+| Scope | Purpose |
+|---|---|
+| `system` | Coarse-grained backstop for the whole node. The primary protection boundary. |
+| `transient` | Connections that are still being established. Limits in-flight connection work. |
+| `peer` | Per-peer limits to protect against unintentionally misbehaving peers. Does not protect against intentional DoS (use `system` for that). |
+
+All other scopes (protocol, service) are left unlimited. Within each scope, limits are set on:
+
+- **Memory** — maximum bytes allocated by libp2p
+- **File descriptors** — maximum open FDs
+- **Inbound connections** — maximum concurrent inbound connections (outbound connections are not limited, as Kubo is trusted to behave correctly)
+
+The resource manager also enforces a minimum value for `System.ConnsInbound` to avoid common footguns. See `core/node/libp2p/rcmgr_defaults.go` for the exact formulas.
+
+## Inspecting active limits
+
+```bash
+# Show all active limits with current usage
+ipfs swarm resources
+
+# Find resources approaching their limit (above 90% usage)
+ipfs swarm resources | grep "9.\..%"
+
+# Show current usage per service, protocol, and peer
+ipfs swarm stats --help
+```
+
+Prometheus metrics for all `*rcmgr_*` resource manager counters are available at `http://127.0.0.1:5001/debug/metrics/prometheus`. Pre-built Grafana dashboards are available in the [go-libp2p repository](https://github.com/libp2p/go-libp2p/tree/master/p2p/host/resource-manager/obs/grafana-dashboards).
+
+## User-supplied override limits
+
+To take full control of resource limits, create the override file:
+
+```bash
+$IPFS_PATH/libp2p-resource-limit-overrides.json
+```
+
+Example format (see go-libp2p docs for all available fields):
+
+```json
+{
+  "system": {
+    "Memory": 4294967296,
+    "Conns": 1000,
+    "ConnsInbound": 500,
+    "ConnsOutbound": 1000,
+    "FD": 4096
+  },
+  "transient": {
+    "Memory": 67108864,
+    "Conns": 100,
+    "ConnsInbound": 100
+  },
+  "peer": {
+    "Memory": 134217728,
+    "Conns": 8,
+    "ConnsInbound": 4
+  }
+}
+```
+
+These values are applied on top of (and override) any computed defaults. Restart the daemon after changing this file.
+
+## Connection manager vs resource manager
+
+Kubo uses two separate systems for managing connections:
+
+| System | Type | Purpose |
+|---|---|---|
+| `Swarm.ConnMgr` | Soft limits | Trims idle connections to stay within a target range. Uses scoring to protect important connections. |
+| `Swarm.ResourceMgr` | Hard limits | Prevents new connections or streams from being created when limits are reached. Cannot be bypassed. |
+
+These two systems must be configured consistently. Kubo enforces the following invariant at startup:
+
+```
+System.ConnsInbound >= max(Swarm.ConnMgr.HighWater × 2, DefaultMinInboundConns)
+```
+
+This ensures the connection manager can trim low-priority connections before the resource manager's hard limits block new high-priority ones. If `ConnMgr.HighWater` is too high relative to the resource manager's `System.ConnsInbound`, new important connections will be blocked even though idle ones remain open.
+
+See [Configuration — Swarm.ConnMgr](/operations/configuration#swarmconnmgr--connection-limits) for the connection manager settings.
+
+## Enabling and disabling the resource manager
+
+The resource manager is enabled by default. To override it:
+
+```bash
+# Disable via config
+ipfs config --json Swarm.ResourceMgr.Enabled false
+
+# Or override via environment variable (overrides config)
+LIBP2P_RCMGR=0 ipfs daemon   # disabled
+LIBP2P_RCMGR=1 ipfs daemon   # forced on
+```
+
+<Warning>
+  Disabling the resource manager removes all libp2p resource protections. A misbehaving remote peer or a network event could cause memory exhaustion or connection overload. Only disable for debugging.
+</Warning>
+
+## FAQ
+
+<AccordionGroup>
+
+<Accordion title='What do "Protected from exceeding resource limits" log messages mean?'>
+
+These messages are logged by Kubo's resource manager wrapper when the resource manager prevents a resource from being allocated. They take the form:
+
+```
+Protected from exceeding resource limits 2 times: "system: cannot reserve inbound connection: resource limit exceeded"
+```
+
+This means the resource manager blocked 2 inbound connections at the `system` scope — specifically the `System.ConnsInbound` limit was reached.
+
+To diagnose:
+
+```bash
+# Check current usage vs limits
+ipfs swarm resources
+
+# Find resources above 90% usage
+ipfs swarm resources | grep "9.\..%"
+```
+
+You can distinguish messages from your local node by the string `"Protected from exceeding resource limits"`, which is unique to Kubo's logging layer (not go-libp2p itself).
+</Accordion>
+
+<Accordion title="How do I see what limits are actually in effect?">
+
+```bash
+ipfs swarm resources
+```
+
+This shows the merged result of computed defaults plus any user-supplied overrides. If you have not supplied an overrides file, these are the computed defaults.
+</Accordion>
+
+<Accordion title='What are "Application error 0x0 (remote) ... cannot reserve ..." messages?'>
+
+These messages come from a **remote** peer that is running an older version of go-libp2p (pre-0.26 / pre-Kubo 0.19). The remote node's resource manager rejected an incoming connection and sent back an error message.
+
+These messages can appear even if your local resource manager is disabled — the rejection came from the other side. They are harmless from your node's perspective. The issue was fixed in go-libp2p 0.26 (Kubo 0.19), which removed this confusing error propagation.
+</Accordion>
+
+<Accordion title="How does the resource manager interact with libp2p metrics?">
+
+Resource manager usage is exported as Prometheus metrics at:
+
+```
+http://127.0.0.1:5001/debug/metrics/prometheus
+```
+
+Look for metrics prefixed with `rcmgr_`. These include counters for blocked connections, streams, and memory allocations at each scope.
+
+See [Metrics and monitoring](/operations/metrics-monitoring) for more detail on scraping and visualizing these metrics.
+</Accordion>
+
+<Accordion title="My node has lots of memory — can I disable limits entirely?">
+
+You can set very high values for `Swarm.ResourceMgr.MaxMemory` and `Swarm.ResourceMgr.MaxFileDescriptors`, or supply large override limits. However, keeping the resource manager enabled is strongly recommended even on well-resourced nodes, because it provides protection against bugs in remote peers and protocol-level DoS scenarios that are otherwise difficult to guard against.
+
+If you are running into limits because of legitimate high-throughput use, raise the limits progressively and monitor `ipfs swarm resources` to understand which scope is being hit.
+</Accordion>
+
+</AccordionGroup>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Configuration" icon="sliders" href="/operations/configuration">
+    Full config reference including Swarm.ConnMgr and Swarm.ResourceMgr.
+  </Card>
+  <Card title="Metrics and monitoring" icon="chart-line" href="/operations/metrics-monitoring">
+    Scraping rcmgr_* Prometheus metrics and Grafana dashboards.
+  </Card>
+  <Card title="Environment variables" icon="square-terminal" href="/operations/environment-variables">
+    LIBP2P_RCMGR and LIBP2P_DEBUG_RCMGR environment variables.
+  </Card>
+  <Card title="Debug and troubleshoot" icon="bug" href="/operations/debug-troubleshoot">
+    Gathering diagnostic profiles and analyzing connection issues.
+  </Card>
+</CardGroup>

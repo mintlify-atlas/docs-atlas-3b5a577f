@@ -1,0 +1,176 @@
+---
+title: "Extend Kubo with plugins"
+description: "Add new datastores, IPLD formats, tracers, and daemon functionality to Kubo at runtime — without recompiling the core binary or forking."
+---
+
+Kubo has supported a plugin system since v0.4.11 that lets you augment daemon functionality without recompiling the binary. When the IPFS daemon starts, it loads plugins from the `$IPFS_PATH/plugins` directory (typically `~/.ipfs/plugins`). Plugins can add new datastore backends, IPLD formats, tracing backends, or hook into daemon lifecycle — all as separate shared libraries.
+
+## Plugin types
+
+Plugins can implement one or more plugin type interfaces, defined in the [`plugin`](https://github.com/ipfs/kubo/tree/master/plugin) package. Every plugin must implement the base `Plugin` interface:
+
+```go
+type Plugin interface {
+    Name() string
+    Version() string
+    Init(env *Environment) error
+}
+```
+
+Optionally, a plugin can implement `io.Closer` if it needs a teardown step when unloaded.
+
+<Tabs>
+  <Tab title="IPLD">
+    IPLD plugins add support for additional formats to `ipfs dag` and other IPLD-related commands. Use this type to teach Kubo how to encode and decode a new codec or multicodec.
+  </Tab>
+  <Tab title="Datastore">
+    Datastore plugins add support for additional storage backends. A popular example is [go-ds-s3](https://github.com/ipfs/go-ds-s3), which stores blocks in Amazon S3. A datastore plugin implements:
+
+    ```go
+    type PluginDatastore interface {
+        Plugin
+        DatastoreTypeName() string
+        DatastoreConfigParser() fsrepo.ConfigFromMap
+    }
+    ```
+  </Tab>
+  <Tab title="Tracer">
+    Tracer plugins (experimental) inject an OpenTracing backend into Kubo. Use this type to integrate distributed tracing tools such as Jaeger.
+  </Tab>
+  <Tab title="Daemon">
+    Daemon plugins are started when the Kubo daemon starts and receive an instance of the CoreAPI. This lets you build an IPFS-based application that shares the running node without IPC or forking Kubo.
+  </Tab>
+  <Tab title="fx">
+    fx plugins (experimental) customise the [uber/fx](https://pkg.go.dev/go.uber.org/fx) dependency graph used when Kubo initialises a node. You can replace internal interfaces — for example, swapping in a custom `exchange.Interface` or `pin.Pinner` — by providing `fx.Option` values.
+
+    <Warning>
+      fx options are applied to every execution of the `ipfs` binary, including repo initialisation and migrations, not only the daemon. Invasive changes are likely to break between Kubo releases. Kubo cannot guarantee backwards compatibility for fx customisations.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## Available plugins
+
+The following plugins ship with Kubo. Preloaded plugins are compiled into the binary and do not need to be installed separately.
+
+| Name | Type | Preloaded | Description |
+|------|------|-----------|-------------|
+| [git](https://github.com/ipfs/kubo/tree/master/plugin/plugins/git) | IPLD | Yes | An IPLD format for git objects. |
+| [badgerds](https://github.com/ipfs/kubo/tree/master/plugin/plugins/badgerds) | Datastore | Yes | A high-performance but experimental datastore. |
+| [flatfs](https://github.com/ipfs/kubo/tree/master/plugin/plugins/flatfs) | Datastore | Yes | A stable filesystem-based datastore. |
+| [levelds](https://github.com/ipfs/kubo/tree/master/plugin/plugins/levelds) | Datastore | Yes | A stable, flexible datastore backend. |
+| [telemetry](https://github.com/ipfs/kubo/tree/master/plugin/plugins/telemetry) | Telemetry | Yes | Collects anonymised usage data for Kubo development. |
+| [jaeger](https://github.com/ipfs/go-jaeger-plugin) | Tracing | No | An OpenTracing backend. |
+
+## Configuring plugins
+
+Plugins are configured in the `Plugins` section of the Kubo config file. You can pass arbitrary configuration or disable a plugin entirely:
+
+```json
+{
+  "Plugins": {
+    "Plugins": {
+      "plugin-foo": {
+        "Config": { }
+      },
+      "plugin-bar": {
+        "Disabled": true
+      }
+    }
+  }
+}
+```
+
+## Installing plugins
+
+Kubo supports two installation strategies: external plugins loaded from disk at startup, and preloaded plugins compiled into the binary.
+
+### Installing an external plugin
+
+External plugins are shared libraries (`.so` files). This method is currently supported on Linux and macOS only. Windows users should use preloaded plugins instead.
+
+<Steps>
+  <Step title="Build the plugin">
+    **In-tree plugins** (those in `plugin/plugins/`) can be built with:
+
+    ```bash
+    make build_plugins
+    ls plugin/plugins/*.so
+    ```
+
+    **Out-of-tree plugins** can be built with the plugin's own `Makefile`, or manually:
+
+    ```bash
+    go build -buildmode=plugin -o myplugin.so myplugin.go
+    ```
+  </Step>
+  <Step title="Copy to the plugins directory">
+    ```bash
+    mkdir -p ~/.ipfs/plugins/
+    cp plugin/plugins/git.so ~/.ipfs/plugins/
+    ```
+
+    Replace `~/.ipfs` with your `$IPFS_PATH` if it differs from the default.
+  </Step>
+  <Step title="Make the plugin executable">
+    ```bash
+    chmod +x ~/.ipfs/plugins/git.so
+    ```
+  </Step>
+  <Step title="Restart the daemon">
+    If the IPFS daemon is already running, restart it so it picks up the new plugin:
+
+    ```bash
+    ipfs shutdown
+    ipfs daemon
+    ```
+  </Step>
+</Steps>
+
+### Building a preloaded plugin
+
+Preloaded plugins are compiled into the Kubo binary, which means they work on all platforms.
+
+<Steps>
+  <Step title="Add the plugin to the preload list">
+    Edit `plugin/loader/preload_list` and add your plugin's import path.
+  </Step>
+  <Step title="Rebuild Kubo">
+    ```bash
+    make build
+    ```
+
+    To enable specific in-tree plugins that are disabled by default, use the `IPFS_PLUGINS` variable:
+
+    ```bash
+    make build IPFS_PLUGINS="foo bar baz"
+    ```
+  </Step>
+</Steps>
+
+## Creating a plugin
+
+To create your own out-of-tree plugin, use the [example plugin](https://github.com/ipfs/go-ipfs-example-plugin) as a starting point. It demonstrates the full plugin structure, build configuration, and how to register with the Kubo loader.
+
+### Datastore plugin example: go-ds-s3
+
+[go-ds-s3](https://github.com/ipfs/go-ds-s3) is a real-world example of a Kubo datastore plugin that stores IPFS blocks in Amazon S3. It implements `PluginDatastore` and is compiled into a custom Kubo binary using the Kubo binary import approach:
+
+```go
+package main
+
+import (
+    _ "github.com/ipfs/go-ds-s3/plugin" // register the s3 datastore plugin
+    "github.com/ipfs/kubo/cmd/ipfs/kubo"
+)
+
+func main() {
+    kubo.Start(kubo.BuildDefaultEnv)
+}
+```
+
+After building this binary, configure the datastore in your Kubo config's `Datastore.Spec` to use `type: "s3ds"`.
+
+<Note>
+  Once your plugin is ready, consider submitting a pull request to add it to the [available plugins](#available-plugins) table so the community can find it.
+</Note>

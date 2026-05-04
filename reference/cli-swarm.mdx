@@ -1,0 +1,266 @@
+---
+title: "ipfs swarm — peer connection management"
+description: "Reference for ipfs swarm: list peers, connect and disconnect by multiaddr, inspect known addresses, manage address filters, and view resource limits."
+---
+
+The `ipfs swarm` command group controls the libp2p networking layer that connects your Kubo node to the rest of the IPFS network. You can inspect active connections, open or close connections by multiaddr, filter unwanted addresses, and inspect the libp2p resource manager's current limits and usage.
+
+## Multiaddr format
+
+All peer addresses in Kubo use the multiaddr format — a self-describing, composable address encoding:
+
+```
+/ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ
+/ip6/::1/tcp/4001/p2p/12D3KooWGC6TvWhfapngX6wvJHMYvKpDMXPTnChB96Zyhx8drbuG
+/dns4/node.example.com/tcp/4001/p2p/12D3KooWGC6TvWhfapngX6wvJHMYvKpDMXPTnChB96Zyhx8drbuG
+```
+
+The `/p2p/<peer-id>` suffix identifies the peer. The transport portion (`/ip4/.../tcp/...`) gives a hint for dialing but is advisory — the node may already know other addresses for that peer.
+
+---
+
+## ipfs swarm peers
+
+List the peers this node currently has open connections to.
+
+```bash
+ipfs swarm peers [flags]
+```
+
+### Flags
+
+| Flag | Short | Default | Description |
+|------|-------|---------|-------------|
+| `--verbose` | `-v` | false | Show all extra information (latency, streams, direction) |
+| `--streams` | — | false | List open streams for each peer |
+| `--latency` | — | false | Show measured round-trip latency to each peer |
+| `--direction` | — | false | Show whether each connection is inbound or outbound |
+| `--identify` | — | false | Include identify protocol info (agent version, protocols) |
+
+### Examples
+
+<CodeGroup>
+
+```bash basic peer list
+ipfs swarm peers
+# /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ
+# /ip4/178.62.158.247/tcp/4001/p2p/QmSoLer265NRgSp2LA3dPaeykiS1J6DifTC88f5uVQKNAd
+```
+
+```bash with latency and direction
+ipfs swarm peers --latency --direction
+# /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BG... 14.2ms inbound
+# /ip4/178.62.158.247/tcp/4001/p2p/QmSoLer265NRg... 28.7ms outbound
+```
+
+```bash verbose (all details)
+ipfs swarm peers --verbose
+```
+
+</CodeGroup>
+
+---
+
+## ipfs swarm connect
+
+Open a connection to a peer given its multiaddr.
+
+```bash
+ipfs swarm connect <address>...
+```
+
+The address must include the `/p2p/<peer-id>` suffix. The connection is advisory: if the node already knows other addresses for the peer, it may dial one of those instead.
+
+### Examples
+
+```bash
+ipfs swarm connect /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ
+# connect QmaCpDMGvV2BGHe... success
+
+# Connect to multiple peers
+ipfs swarm connect \
+  /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHe... \
+  /ip4/178.62.158.247/tcp/4001/p2p/QmSoLer265NRgSp...
+```
+
+---
+
+## ipfs swarm disconnect
+
+Close an existing connection to a peer address.
+
+```bash
+ipfs swarm disconnect <address>...
+```
+
+The disconnect is not permanent. If your node needs to communicate with that peer again, it will reconnect automatically.
+
+### Example
+
+```bash
+ipfs swarm disconnect /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ
+# disconnect QmaCpDMGvV2BGHe... success
+```
+
+---
+
+## ipfs swarm addrs
+
+Inspect address information known to the node.
+
+### ipfs swarm addrs
+
+List all addresses the node knows about for each connected or recently seen peer.
+
+```bash
+ipfs swarm addrs
+# QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ (3)
+#   /ip4/104.131.131.82/tcp/4001
+#   /ip6/2604:a880:400:d0::1:1/tcp/4001
+#   /ip4/104.131.131.82/udp/4001/quic-v1
+```
+
+### ipfs swarm addrs local
+
+List the addresses this node announces to the network.
+
+```bash
+ipfs swarm addrs local [--id]
+# /ip4/192.0.2.1/tcp/4001
+# /ip6/::1/tcp/4001
+# /ip4/127.0.0.1/tcp/4001
+```
+
+Pass `--id` to append the local peer ID to each address:
+
+```bash
+ipfs swarm addrs local --id
+# /ip4/192.0.2.1/tcp/4001/p2p/12D3KooWGC6TvWhfap...
+```
+
+### ipfs swarm addrs listen
+
+List all interface addresses the node is currently listening on.
+
+```bash
+ipfs swarm addrs listen
+# /ip4/0.0.0.0/tcp/4001
+# /ip6/::/tcp/4001
+# /ip4/0.0.0.0/udp/4001/quic-v1
+```
+
+---
+
+## ipfs swarm filters
+
+Manage address filters. Filtered addresses are silently rejected for both inbound and outbound connections. Filters use the multiaddr-filter (CIDR) format and persist in the `Swarm.AddrFilters` config key.
+
+### List active filters
+
+```bash
+ipfs swarm filters
+# /ip4/192.168.0.0/ipcidr/16
+```
+
+### Add a filter
+
+```bash
+ipfs swarm filters add <multiaddr-filter>...
+```
+
+The filter format `<protocol>/<address>/ipcidr/<prefix-length>` is equivalent to standard CIDR notation:
+
+```bash
+# Block the RFC 1918 private range 10.0.0.0/8
+ipfs swarm filters add /ip4/10.0.0.0/ipcidr/8
+
+# Block a specific /24 subnet
+ipfs swarm filters add /ip4/192.168.1.0/ipcidr/24
+```
+
+### Remove a filter
+
+```bash
+ipfs swarm filters rm <multiaddr-filter>...
+
+# Remove a specific filter
+ipfs swarm filters rm /ip4/10.0.0.0/ipcidr/8
+
+# Remove all filters
+ipfs swarm filters rm all
+```
+
+<Note>
+Filters added via the CLI take effect immediately on the running daemon and are also persisted to the config file (`Swarm.AddrFilters`), so they survive restarts.
+</Note>
+
+---
+
+## ipfs swarm resources
+
+Show the current libp2p resource manager limits and usage. This is an experimental command.
+
+```bash
+ipfs swarm resources
+```
+
+Output is a table of scopes (system, transient, per-peer, per-protocol, per-service), limit names, the configured limit value, current usage amount, and usage percentage.
+
+```bash
+ipfs swarm resources
+# Scope       Limit Name         Limit Value  Limit Usage Amount  Limit Usage Percent
+# system      Conns              1000         42                  4.2%
+# system      ConnsInbound       500          20                  4.0%
+# system      ConnsOutbound      500          22                  4.4%
+# system      FD                 512          85                  16.6%
+# system      Memory             268435456    12345678            4.6%
+# transient   Conns              256          0                   0%
+```
+
+<Tip>
+Resource limits are configured via `Swarm.ResourceMgr` in the config file. See the [resource management](/operations/resource-management) page for details on tuning limits.
+</Tip>
+
+---
+
+## ipfs swarm peering
+
+The peering subsystem maintains persistent connections to a configured set of peers, automatically reconnecting with backoff if they disconnect. Changes made with this command apply to the running daemon but are not saved to the config file.
+
+```bash
+# Add a peer to the peering subsystem
+ipfs swarm peering add /ip4/104.131.131.82/tcp/4001/p2p/QmaCpDMGvV2BGHe...
+# add QmaCpDMGvV2BGHe... success
+
+# List peers in the peering subsystem
+ipfs swarm peering ls
+# QmaCpDMGvV2BGHe...
+#   /ip4/104.131.131.82/tcp/4001
+
+# Remove a peer
+ipfs swarm peering rm QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ
+# remove QmaCpDMGvV2BGHe... success
+```
+
+<Note>
+To make peering peers persistent across restarts, add them to `Peering.Peers` in your config file instead of using this command.
+</Note>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="CLI overview" icon="terminal" href="/reference/cli-overview">
+    All top-level commands and global flags
+  </Card>
+  <Card title="Networking concepts" icon="network-wired" href="/concepts/networking">
+    How Kubo connects to the IPFS network using libp2p
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Configure libp2p resource manager limits
+  </Card>
+  <Card title="Config commands" icon="gear" href="/reference/cli-config">
+    Set `Swarm.AddrFilters` and `Peering.Peers` in config
+  </Card>
+</CardGroup>

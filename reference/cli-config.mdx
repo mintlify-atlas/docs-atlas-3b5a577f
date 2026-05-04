@@ -1,0 +1,203 @@
+---
+title: "ipfs config — read and write node configuration"
+description: "Reference for all ipfs config subcommands: get and set values, open the editor, replace the config, apply built-in profiles, and list available profiles."
+---
+
+The `ipfs config` command reads and writes values in the Kubo JSON config file (`$IPFS_PATH/config`, default `~/.ipfs/config`). It works similarly to `git config`: you can get a single key, set a single value, open the full config in your editor, or apply a named profile that changes multiple settings at once.
+
+<Note>
+  The config file is read once at daemon startup. After changing any value, restart the daemon for it to take effect: `ipfs shutdown && ipfs daemon`.
+</Note>
+
+## Subcommands
+
+| Subcommand | Description |
+|-----------|-------------|
+| `ipfs config <key>` | Get the current value of a config key |
+| `ipfs config <key> <value>` | Set a config key to a string value |
+| `ipfs config --json <key> <value>` | Set a config key to a JSON value (number, bool, object, array) |
+| `ipfs config show` | Print the entire config file as formatted JSON |
+| `ipfs config edit` | Open the config file in `$EDITOR` |
+| `ipfs config replace <file>` | Replace the entire config with the contents of a file |
+| `ipfs config profile apply <profile>` | Apply a built-in profile to the config |
+
+## Getting and setting values
+
+### Get a single value
+
+```bash
+ipfs config Addresses.API
+# /ip4/127.0.0.1/tcp/5001
+
+ipfs config Routing.Type
+# auto
+
+ipfs config Datastore.StorageMax
+# 10GB
+```
+
+### Set a string value
+
+```bash
+ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
+```
+
+### Set a JSON value
+
+Use `--json` for values that are booleans, numbers, or structured types (objects and arrays):
+
+```bash
+# Set a boolean
+ipfs config --json Gateway.NoFetch true
+
+# Set a number
+ipfs config --json Swarm.ConnMgr.HighWater 200
+
+# Set an array
+ipfs config --json Addresses.Swarm \
+  '["/ip4/0.0.0.0/tcp/4001", "/ip4/0.0.0.0/udp/4001/quic-v1"]'
+```
+
+<Warning>
+  The config key `Identity` and `Identity.PrivKey` are blocked from reading or writing through the CLI for security reasons. To back up your private key, copy the config file directly from `$IPFS_PATH/config`. Remote pinning service API keys are also hidden from `config show`.
+</Warning>
+
+## `ipfs config show`
+
+Prints the full config as JSON, omitting sensitive fields (private key, authorization secrets, remote pinning credentials):
+
+```bash
+ipfs config show
+```
+
+To also expand `"auto"` placeholders in `Bootstrap` and `Routing.DelegatedRouters` to their resolved values:
+
+```bash
+ipfs config show --expand-auto
+```
+
+## `ipfs config edit`
+
+Opens the config file in the editor specified by the `$EDITOR` environment variable:
+
+```bash
+export EDITOR=nano
+ipfs config edit
+```
+
+Make sure the file is valid JSON before saving. An invalid config will prevent the daemon from starting.
+
+## `ipfs config replace`
+
+Replaces the entire config with the contents of a JSON file. Useful for scripted deployments:
+
+```bash
+ipfs config replace /path/to/new-config.json
+```
+
+<Warning>
+  This replaces the **entire** config file. Ensure the replacement file is complete and valid JSON. Back up your existing config first with `ipfs config show > backup.json`.
+</Warning>
+
+## `ipfs config profile apply`
+
+Applies a built-in configuration profile that adjusts multiple related settings at once:
+
+```bash
+ipfs config profile apply <profile-name>
+```
+
+To preview what a profile would change without applying it:
+
+```bash
+ipfs config profile apply --dry-run server
+```
+
+### Available profiles
+
+| Profile | Description |
+|---------|-------------|
+| `default-networking` | Restores default networking settings. |
+| `local-discovery` | Sets default values for using IPFS in a local, offline network. Disables DHT and sets `mDNS` discovery. |
+| `server` | Recommended for nodes running on public infrastructure. Disables local discovery (`mDNS`) and filters out private (RFC1918) IP addresses from peer announcements. |
+| `test` | Reduces external interference for tests. Causes libp2p to listen on localhost and disables bootstrap. |
+| `lowpower` | Reduces daemon overhead. Disables the DHT server, reduces connection limits, and turns off reproviding. |
+| `randomports` | Generates random port numbers for swarm addresses to avoid port conflicts. |
+| `pebbleds` | Switches the datastore backend to Pebble (faster, but experimental). |
+
+## Key path format
+
+Config keys use dot-notation to address nested JSON fields. For example:
+
+| Key | JSON path |
+|-----|-----------|
+| `Addresses.API` | `config.Addresses.API` |
+| `Swarm.ConnMgr.HighWater` | `config.Swarm.ConnMgr.HighWater` |
+| `Gateway.PublicGateways` | `config.Gateway.PublicGateways` (an object) |
+
+## Common configuration tasks
+
+<AccordionGroup>
+
+<Accordion title="Expose the gateway on all interfaces">
+  ```bash
+  ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
+  ```
+</Accordion>
+
+<Accordion title="Restrict the RPC API with Bearer token auth">
+  ```bash
+  ipfs config --json API.Authorizations \
+    '{"alice": {"AuthSecret": "bearer:my-secret-token", "AllowedPaths": ["/api/v0"]}}'
+  ```
+</Accordion>
+
+<Accordion title="Set the datastore storage limit">
+  ```bash
+  ipfs config Datastore.StorageMax 50GB
+  ```
+</Accordion>
+
+<Accordion title="Switch routing to autoclient (no DHT server)">
+  ```bash
+  ipfs config Routing.Type autoclient
+  ```
+</Accordion>
+
+<Accordion title="Add a delegated HTTP router">
+  ```bash
+  ipfs config --json Routing.DelegatedRouters \
+    '["auto", "https://delegated-ipfs.dev/routing/v1"]'
+  ```
+</Accordion>
+
+<Accordion title="Disable mDNS peer discovery">
+  ```bash
+  ipfs config --json Discovery.MDNS.Enabled false
+  ```
+</Accordion>
+
+<Accordion title="Enable accelerated DHT client for large pinsets">
+  ```bash
+  ipfs config --json Routing.AcceleratedDHTClient true
+  ```
+</Accordion>
+
+</AccordionGroup>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for every config section with defaults and examples.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    Runtime overrides without editing the config file.
+  </Card>
+  <Card title="CLI overview" icon="list" href="/reference/cli-overview">
+    All top-level ipfs commands and global flags.
+  </Card>
+  <Card title="HTTP RPC API" icon="code" href="/reference/rpc-api">
+    Programmatic config access via /api/v0/config.
+  </Card>
+</CardGroup>

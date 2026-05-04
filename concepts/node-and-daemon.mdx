@@ -1,0 +1,143 @@
+---
+title: "The Kubo IPFS node and daemon explained"
+description: "Learn how the Kubo IPFS node works: the local repo, daemon process, API and Gateway ports, and what happens when you run ipfs init and ipfs daemon."
+keywords: ["kubo", "ipfs node", "ipfs daemon", "ipfs init", "repo", "api", "gateway", "webui"]
+---
+
+A Kubo node is a self-contained IPFS participant: it stores data in a local repository, exchanges blocks with the network via libp2p, and exposes two HTTP interfaces — an admin RPC API and an HTTP Gateway. The daemon process is the long-running program that keeps all of these services active. Understanding the relationship between the repository, the daemon, and its HTTP endpoints is the foundation for operating any Kubo deployment.
+
+## Initialising the repository
+
+Before you can run a node, you need a repository. `ipfs init` creates the directory structure that Kubo uses to store all node state.
+
+```bash
+ipfs init
+# generating ED25519 keypair...done
+# peer identity: 12D3KooWGcSLQdLDBi2BvoP8WnpdHvhWPbxpGcqkf93rL2XMZK7R
+```
+
+By default the repository is created at `~/.ipfs`. You can override this with the `IPFS_PATH` environment variable.
+
+### Repository layout
+
+After `ipfs init`, the repository contains:
+
+```
+~/.ipfs/
+├── config          # JSON configuration file
+├── datastore/      # LevelDB or pebble key-value store (block metadata)
+├── blocks/         # flat-file blockstore (raw content-addressed blocks)
+├── keystore/       # locally managed IPNS keys
+└── version         # repo format version number
+```
+
+| Path | Purpose |
+|------|---------|
+| `config` | All node settings — addresses, routing, gateway behaviour, etc. Read once at daemon start. |
+| `datastore/` | Index and metadata for stored blocks. Uses Pebble by default. |
+| `blocks/` | The actual block data, stored as flat files named by their multihash. |
+| `keystore/` | Named private keys for IPNS publishing beyond the default node key. |
+
+## Starting the daemon
+
+`ipfs daemon` starts the node as a long-running background service. It reads the `config` file, opens the blockstore, connects to bootstrap peers, and begins listening on its configured addresses.
+
+```bash
+ipfs daemon
+# Initializing daemon...
+# Kubo version: v0.35.0
+# Repo version: 16
+# System version: amd64/linux
+# Golang version: go1.22.0
+# Swarm listening on /ip4/127.0.0.1/tcp/4001
+# Swarm listening on /ip4/127.0.0.1/udp/4001/quic-v1
+# RPC API server listening on /ip4/127.0.0.1/tcp/5001
+# WebUI: http://127.0.0.1:5001/webui
+# Gateway server listening on /ip4/127.0.0.1/tcp/8080
+# Daemon is ready
+```
+
+Run it in the background with `ipfs daemon &` or manage it as a system service. To shut it down cleanly, run `ipfs shutdown`.
+
+<Note>
+Some `ipfs` commands work without a running daemon (they operate directly on the repo), while others require the daemon to be online. Commands that involve the network — such as `ipfs swarm peers`, `ipfs routing findprovs`, or fetching a CID not yet in your blockstore — always need the daemon. Offline commands include `ipfs config`, `ipfs repo stat`, and reading locally pinned content.
+</Note>
+
+## Key ports
+
+<Steps>
+  <Step title="RPC API — port 5001">
+    The HTTP RPC API at `http://127.0.0.1:5001` gives administrative control over the node. Every `ipfs` CLI subcommand (except purely local ones) communicates with the daemon through this API. It is **bound to localhost by default** and must never be exposed to the public internet without authentication, as it grants full access to node configuration and key management.
+
+    ```bash
+    # Check API is reachable
+    curl http://127.0.0.1:5001/api/v0/id
+    ```
+  </Step>
+  <Step title="Gateway — port 8080">
+    The HTTP Gateway at `http://127.0.0.1:8080` serves IPFS content to web browsers and HTTP clients via paths like `/ipfs/<CID>` and `/ipns/<name>`. It is designed for read access to content-addressed data. By default it is also localhost-only; expose it publicly only after reviewing the gateway security considerations.
+
+    ```bash
+    # Fetch content via the local gateway
+    curl http://127.0.0.1:8080/ipfs/bafkreicouv3sksjuzxb3rbb6rziy6duakk2aikegsmtqtz5rsuppjorxsa
+    ```
+  </Step>
+  <Step title="Swarm — port 4001">
+    The swarm listens on port 4001 for inbound libp2p connections from other IPFS peers. Unlike the API and gateway, the swarm port is intended to be reachable from the public internet so other nodes can connect to your node and exchange blocks.
+  </Step>
+</Steps>
+
+## The WebUI
+
+While the daemon is running, a browser-based management interface is available at `http://127.0.0.1:5001/webui`. The WebUI lets you explore your node's peers, inspect pinned content, browse the local blockstore, and adjust basic settings without using the CLI.
+
+```bash
+# Open in the default browser (macOS)
+open http://127.0.0.1:5001/webui
+
+# Open in the default browser (Linux with xdg-open)
+xdg-open http://127.0.0.1:5001/webui
+```
+
+## Configuration
+
+All daemon behaviour is controlled by the JSON file at `$IPFS_PATH/config`. You can read and modify it with `ipfs config`:
+
+<CodeGroup>
+
+```bash Read a value
+ipfs config Addresses.API
+```
+
+```bash Set a value
+ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
+```
+
+```bash Edit the full config
+ipfs config edit
+```
+
+</CodeGroup>
+
+The config is read once when the daemon starts. Changes take effect on the next daemon restart.
+
+<Warning>
+Changing `Addresses.API` to bind on `0.0.0.0` exposes the admin RPC to your local network. If you need remote API access, use `API.Authorizations` to require a bearer token, or place an authenticated reverse proxy in front of the localhost port.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Content addressing with CIDs" icon="fingerprint" href="/concepts/content-addressing">
+    Learn how Kubo identifies and stores data using content-addressed CIDs and UnixFS.
+  </Card>
+  <Card title="How Kubo connects to the network" icon="network" href="/concepts/networking">
+    Understand peer discovery, Bitswap, the DHT, and transport protocols.
+  </Card>
+  <Card title="Configuration reference" icon="sliders" href="/operations/configuration">
+    Full reference for every option in the Kubo config file.
+  </Card>
+  <Card title="Environment variables" icon="terminal" href="/operations/environment-variables">
+    Control node behaviour with IPFS_PATH, IPFS_LOGGING, and other env vars.
+  </Card>
+</CardGroup>

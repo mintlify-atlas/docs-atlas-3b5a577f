@@ -1,0 +1,357 @@
+---
+title: "Configure your Kubo node with config options"
+description: "Learn how to view, edit, and tune every major section of the Kubo JSON config file — addresses, API auth, datastore, gateway, routing, and swarm settings."
+keywords: ["kubo", "ipfs", "config", "configuration", "ipfs config", "daemon settings"]
+---
+
+The Kubo config file is a JSON document located at `$IPFS_PATH/config` (default: `~/.ipfs/config`). It is read once at node startup — either for offline commands or when the daemon starts. **Commands that execute on a running daemon do not re-read the config file at runtime.** To apply any change you must restart the daemon.
+
+<Note>
+  You can find the exact path of your config file by running `ipfs config show` or checking the value of `$IPFS_PATH`.
+</Note>
+
+## Viewing and editing the config
+
+<CodeGroup>
+
+```bash Show full config
+ipfs config show
+```
+
+```bash Edit config in $EDITOR
+ipfs config edit
+```
+
+```bash Read a single key
+ipfs config Addresses.API
+```
+
+```bash Set a single value
+ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001
+```
+
+```bash Set a JSON value
+ipfs config --json Swarm.ConnMgr.HighWater 200
+```
+
+</CodeGroup>
+
+Changes made with `ipfs config` write directly to the JSON file. Use `--json` for values that are numbers, booleans, or objects.
+
+## Config sections
+
+<AccordionGroup>
+
+<Accordion title="Addresses — API, gateway, and swarm ports">
+
+The `Addresses` section controls which network interfaces and ports the node listens on.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Addresses.API` | `/ip4/127.0.0.1/tcp/5001` | Local RPC API (admin access) |
+| `Addresses.Gateway` | `/ip4/127.0.0.1/tcp/8080` | HTTP gateway for `/ipfs` and `/ipns` |
+| `Addresses.Swarm` | See below | libp2p p2p connections |
+
+Default swarm addresses:
+
+```json
+{
+  "Addresses": {
+    "Swarm": [
+      "/ip4/0.0.0.0/tcp/4001",
+      "/ip6/::/tcp/4001",
+      "/ip4/0.0.0.0/udp/4001/quic-v1",
+      "/ip4/0.0.0.0/udp/4001/quic-v1/webtransport",
+      "/ip6/::/udp/4001/quic-v1",
+      "/ip6/::/udp/4001/quic-v1/webtransport"
+    ]
+  }
+}
+```
+
+<Warning>
+  Never expose `Addresses.API` to LAN or the public internet. The RPC API grants full admin access including secret key management. It is bound to `127.0.0.1` by default for this reason.
+</Warning>
+
+To expose the gateway publicly (for example on port 80 behind a reverse proxy):
+
+```bash
+ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
+```
+
+</Accordion>
+
+<Accordion title="API.Authorizations — securing the RPC API">
+
+By default the admin RPC API is accessible without credentials when accessed from localhost. You can restrict access with `API.Authorizations`, which adds bearer token or HTTP Basic Auth checks to the RPC API.
+
+When any entry is defined, all requests must carry a matching `Authorization` header and the requested path must be in the corresponding `AllowedPaths` list.
+
+```json
+{
+  "API": {
+    "Authorizations": {
+      "Alice": {
+        "AuthSecret": "basic:alice:password123",
+        "AllowedPaths": ["/api/v0/id", "/api/v0/files"]
+      },
+      "Bob": {
+        "AuthSecret": "bearer:secret-token123",
+        "AllowedPaths": ["/api/v0"]
+      }
+    }
+  }
+}
+```
+
+Supported `AuthSecret` formats:
+
+- `bearer:<token>` — HTTP Bearer token
+- `basic:<user>:<pass>` — HTTP Basic Auth credentials
+- `basic:<base64>` — pre-encoded Basic Auth value
+
+You can pass credentials directly from the CLI:
+
+```bash
+ipfs id --api-auth basic:alice:password123
+```
+
+The path `/api/v0/version` is always accessible regardless of authorization settings to allow compatibility checks.
+
+</Accordion>
+
+<Accordion title="Bootstrap — network entry points">
+
+Bootstrap peers are the first nodes your Kubo instance contacts when starting up. They help discover the rest of the IPFS network.
+
+```json
+{
+  "Bootstrap": ["auto"]
+}
+```
+
+The special value `"auto"` fetches the current bootstrap list from the [AutoConf](#autoconf) endpoint, ensuring your node can always reach healthy peers without manual maintenance. You can mix static peers with `"auto"`:
+
+```json
+{
+  "Bootstrap": [
+    "auto",
+    "/dnsaddr/bootstrap.libp2p.io/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN"
+  ]
+}
+```
+
+To reset to defaults:
+
+```bash
+ipfs bootstrap list
+ipfs bootstrap add --default
+```
+
+</Accordion>
+
+<Accordion title="Datastore — storage limits and garbage collection">
+
+The `Datastore` section controls disk usage and how the node manages stored blocks.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Datastore.StorageMax` | `"10GB"` | Soft upper limit that triggers auto-GC |
+| `Datastore.StorageGCWatermark` | `90` | % of StorageMax that triggers GC (if `--enable-gc`) |
+| `Datastore.GCPeriod` | `"1h"` | How often automatic GC runs |
+| `Datastore.HashOnRead` | `false` | Verify block integrity on every read |
+| `Datastore.BloomFilterSize` | `0` (disabled) | In-memory bloom filter size in bytes for negative `Has()` lookups |
+| `Datastore.BlockKeyCacheSize` | `65536` | LRU cache entry count for block existence and size |
+
+<Note>
+  `StorageMax` is a soft limit for raw block data only. It does not account for metadata (pins, MFS state, provider records). Always provision extra headroom on the filesystem.
+</Note>
+
+Example configuration for a node with a 500 GB dedicated disk and automatic GC:
+
+```json
+{
+  "Datastore": {
+    "StorageMax": "400GB",
+    "StorageGCWatermark": 90,
+    "GCPeriod": "1h"
+  }
+}
+```
+
+To run GC manually regardless of limits:
+
+```bash
+ipfs repo gc
+```
+
+</Accordion>
+
+<Accordion title="Gateway — serving IPFS content over HTTP">
+
+The `Gateway` section configures Kubo's built-in HTTP gateway at `Addresses.Gateway`.
+
+**Key options:**
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Gateway.NoFetch` | `false` | Serve only locally available content |
+| `Gateway.DeserializedResponses` | `true` | Serve full deserialized responses (HTML, files, etc.) |
+| `Gateway.NoDNSLink` | `false` | Disable DNSLink resolution on `Host` header |
+| `Gateway.RetrievalTimeout` | `"30s"` | Time to wait for new bytes before returning 504 |
+| `Gateway.MaxRequestDuration` | `"1h"` | Hard deadline for the entire request |
+| `Gateway.MaxConcurrentRequests` | `4096` | Maximum simultaneous requests before returning 429 |
+
+**Configuring a public subdomain gateway** (recommended for origin isolation):
+
+```bash
+ipfs config --json Gateway.PublicGateways '{
+  "dweb.link": {
+    "UseSubdomains": true,
+    "Paths": ["/ipfs", "/ipns"]
+  }
+}'
+```
+
+This enables `http://{cid}.ipfs.dweb.link` with automatic redirect from `http://dweb.link/ipfs/{cid}`.
+
+**Trustless-only gateway** (no deserialized responses — protects against free web hosting):
+
+```json
+{
+  "Gateway": {
+    "DeserializedResponses": false
+  }
+}
+```
+
+**Read-only site-specific DNSLink gateway** (hardened, no arbitrary CID fetching):
+
+```bash
+ipfs config --json Gateway.NoFetch true
+ipfs config --json Gateway.NoDNSLink true
+ipfs config --json Gateway.PublicGateways '{
+  "en.wikipedia-on-ipfs.org": {
+    "NoDNSLink": false,
+    "Paths": []
+  }
+}'
+```
+
+See the [Gateway guide](/guides/gateway) for production deployment considerations.
+
+</Accordion>
+
+<Accordion title="Routing — content and peer discovery">
+
+The `Routing` section controls how your node finds content and peers on the IPFS network.
+
+**`Routing.Type` options:**
+
+| Value | Description |
+|---|---|
+| `auto` (default) | DHT + HTTP delegated routers. Switches between DHT client/server based on reachability. |
+| `autoclient` | Same as `auto` but never runs a DHT server. Good for nodes behind NAT. |
+| `dht` | DHT only, auto client/server. |
+| `dhtclient` | DHT client only, lower resource usage. |
+| `dhtserver` | DHT server only. Only use if publicly reachable. |
+| `none` | No routing. Manual peer connections only. |
+
+**`Routing.DelegatedRouters`** specifies additional HTTP routing endpoints used when `Routing.Type` is `auto` or `autoclient`:
+
+```json
+{
+  "Routing": {
+    "Type": "auto",
+    "DelegatedRouters": ["auto", "https://delegated-ipfs.dev/routing/v1"]
+  }
+}
+```
+
+The `"auto"` entry is resolved from [AutoConf](#autoconf) at runtime. You can mix it with custom endpoints.
+
+**Accelerated DHT client** — for nodes with large pinsets or gateway workloads:
+
+```bash
+ipfs config --json Routing.AcceleratedDHTClient true
+```
+
+This maintains a full DHT routing table in memory (scanned every hour), reducing lookup latency by ~10x at the cost of higher memory and bandwidth usage. Incompatible with `Routing.Type=custom`.
+
+See the [Delegated Routing guide](/guides/delegated-routing) for HTTP routing details.
+
+</Accordion>
+
+<Accordion title="Swarm.ConnMgr — connection limits">
+
+The connection manager controls how many libp2p connections Kubo maintains. The default `basic` manager uses high-water and low-water marks to trim idle connections.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Swarm.ConnMgr.Type` | `"basic"` | Connection manager type (`"none"` or `"basic"`) |
+| `Swarm.ConnMgr.LowWater` | `32` | Target connection count after trimming |
+| `Swarm.ConnMgr.HighWater` | `96` | Connection count that triggers trimming |
+| `Swarm.ConnMgr.GracePeriod` | `"20s"` | New connections are immune from pruning for this duration |
+| `Swarm.ConnMgr.SilencePeriod` | `"10s"` | How often the connection manager runs |
+
+Example — higher limits for a gateway or server node:
+
+```json
+{
+  "Swarm": {
+    "ConnMgr": {
+      "Type": "basic",
+      "LowWater": 100,
+      "HighWater": 200,
+      "GracePeriod": "30s",
+      "SilencePeriod": "10s"
+    }
+  }
+}
+```
+
+<Note>
+  The connection manager's `HighWater` soft limit must be lower than the resource manager's `System.ConnsInbound` hard limit. Kubo enforces this at startup. See [Resource management](/operations/resource-management) for details.
+</Note>
+
+</Accordion>
+
+</AccordionGroup>
+
+## Applying profiles
+
+Kubo ships with built-in configuration profiles that apply a set of settings at once:
+
+```bash
+# Apply the server profile (disables local discovery, filters private IPs)
+ipfs config profile apply server
+
+# Apply the lowpower profile (minimizes resource usage)
+ipfs config profile apply lowpower
+
+# Use pebble datastore instead of flatfs
+ipfs config profile apply pebbleds
+```
+
+List all available profiles:
+
+```bash
+ipfs config profile --help
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Environment variables" icon="square-terminal" href="/operations/environment-variables">
+    Override config at runtime with environment variables.
+  </Card>
+  <Card title="Resource management" icon="gauge" href="/operations/resource-management">
+    Tune libp2p connection and memory limits.
+  </Card>
+  <Card title="Gateway guide" icon="globe" href="/guides/gateway">
+    Configure and deploy the Kubo HTTP gateway.
+  </Card>
+  <Card title="CLI config reference" icon="book" href="/reference/cli-config">
+    Full CLI reference for the `ipfs config` command.
+  </Card>
+</CardGroup>

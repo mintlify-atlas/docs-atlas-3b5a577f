@@ -1,0 +1,323 @@
+---
+title: "Experimental features in Kubo"
+description: "Opt-in features that are not yet stable: how to enable them, their current state, and the caveats you should know before using them."
+---
+
+Kubo ships a number of opt-in features that are not yet mature enough to be enabled by default. These features, commands, and APIs may change or be removed without notice. When a feature graduates to stable, it is announced in the release changelog. If it is removed, the same applies.
+
+<Warning>
+  Do not rely on experimental features in production. Their configuration keys, CLI flags, and behaviour can change between any two Kubo releases.
+</Warning>
+
+Subscribe to [ipfs/kubo#3397](https://github.com/ipfs/kubo/issues/3397) to receive updates when experimental features change status.
+
+## Features
+
+<AccordionGroup>
+  <Accordion title="Raw leaves for unixfs files">
+    **State:** Stable, but not enabled by default.
+    Introduced in Kubo 0.4.5.
+
+    Allows files to be added with no formatting in the leaf nodes of the DAG, saving space.
+
+    **How to enable:**
+
+    Pass `--raw-leaves` when adding files:
+
+    ```bash
+    ipfs add --raw-leaves myfile.txt
+    ```
+
+    **Caveats:** Enabling this changes the CID of every newly imported file. Files imported with raw leaves cannot deduplicate against files imported without them. Kubo intends to enable this by default in a future release alongside other hash-changing changes.
+  </Accordion>
+
+  <Accordion title="ipfs filestore">
+    **State:** Experimental.
+    Introduced in Kubo 0.4.7.
+
+    Allows files to be added to IPFS without duplicating the disk space they already occupy. Instead of copying file data into the IPFS repo, the filestore records a reference to the original file path.
+
+    **How to enable:**
+
+    <Warning>
+      The filestore gives the `ipfs add` command and the `/api/v0/add` RPC endpoint access to the local filesystem with the same permissions as the Kubo daemon. If you expose the RPC API to other users or machines, secure it with [`API.Authorizations`](https://github.com/ipfs/kubo/blob/master/docs/config.md#apiauthorizations) or custom auth middleware before enabling this feature.
+    </Warning>
+
+    ```bash
+    ipfs config --json Experimental.FilestoreEnabled true
+    ```
+
+    Restart your IPFS node, then add files using the `--nocopy` flag:
+
+    ```bash
+    ipfs add --nocopy myfile.txt
+    ```
+
+    **Caveats:** Error handling for broken filesystem references (e.g. deleted source files) is incomplete. See [kubo#7161](https://github.com/ipfs/kubo/issues/7161) for known issues.
+  </Accordion>
+
+  <Accordion title="ipfs urlstore">
+    **State:** Experimental.
+    Introduced in Kubo v0.4.17.
+
+    Allows IPFS to retrieve block content via a URL instead of storing it in the datastore.
+
+    **How to enable:**
+
+    <Warning>
+      Like the filestore, the urlstore gives `ipfs add` and the `/api/v0/add` RPC endpoint access to the local filesystem. Secure your RPC API before enabling this feature.
+    </Warning>
+
+    ```bash
+    ipfs config --json Experimental.UrlstoreEnabled true
+    ```
+
+    Then add content from a URL:
+
+    ```bash
+    ipfs urlstore add <url>
+    ```
+
+    **Caveats:** No caching, no metrics, and incomplete error handling for broken or changed URLs.
+  </Accordion>
+
+  <Accordion title="Private networks">
+    **State:** Stable, but not quite ready for production use.
+    Introduced in Kubo 0.4.7.
+
+    Restricts your IPFS node so it only connects to peers that share a pre-shared key (swarm key).
+
+    **How to enable:**
+
+    Generate a swarm key:
+
+    ```bash
+    go install github.com/Kubuxu/go-ipfs-swarm-key-gen/ipfs-swarm-key-gen@latest
+    ipfs-swarm-key-gen > ~/.ipfs/swarm.key
+    ```
+
+    To join an existing private network, obtain the swarm key from a network member and save it to `~/.ipfs/swarm.key` (or `$IPFS_PATH/swarm.key`).
+
+    Remove the default bootstrap nodes and add your own:
+
+    ```bash
+    ipfs bootstrap rm --all
+    ipfs bootstrap add <multiaddr>
+    ```
+
+    Optionally, force private network mode so the daemon refuses to start without a swarm key:
+
+    ```bash
+    export LIBP2P_FORCE_PNET=1
+    ```
+
+    **Caveats:** Currently limited to the TCP transport only; QUIC is not supported ([go-libp2p#1432](https://github.com/libp2p/go-libp2p/issues/1432)). Traffic is double-encrypted, which adds overhead.
+  </Accordion>
+
+  <Accordion title="ipfs p2p (stream mounting)">
+    **State:** Experimental. Planned for stabilisation in 0.6.0.
+    Introduced in Kubo 0.4.10.
+
+    Allows tunnelling of TCP connections through libp2p streams, similar to `ssh -L` port forwarding.
+
+    **How to enable:**
+
+    <Warning>
+      This feature lets CLI and RPC API users set up port forwarding for localhost and LAN ports. Secure your RPC API before exposing it to other users or machines.
+    </Warning>
+
+    ```bash
+    ipfs config --json Experimental.Libp2pStreamMounting true
+    ```
+
+    See the [p2p tunnels documentation](https://github.com/ipfs/kubo/blob/master/docs/p2p-tunnels.md) for usage examples including foreground mode and systemd integration.
+
+    **Caveats:** Tunnel definitions cannot yet be declared in the JSON config file (see [kubo#5460](https://github.com/ipfs/kubo/issues/5460)).
+  </Accordion>
+
+  <Accordion title="p2p http proxy">
+    **State:** Experimental.
+    Introduced in Kubo 0.4.19.
+
+    Allows proxying HTTP requests over p2p streams, enabling any standard HTTP application to be served over libp2p.
+
+    **How to enable:**
+
+    <Warning>
+      This feature lets CLI and RPC API users set up HTTP forwarding for localhost and LAN ports. Secure your RPC API before exposing it to other users or machines.
+    </Warning>
+
+    Enable p2p stream mounting first, then enable the HTTP proxy:
+
+    ```bash
+    ipfs config --json Experimental.Libp2pStreamMounting true
+    ipfs config --json Experimental.P2pHttpProxy true
+    ```
+
+    On the server node, register a listener:
+
+    ```bash
+    ipfs p2p listen --allow-custom-protocol /http /ip4/127.0.0.1/tcp/$APP_PORT
+    ```
+
+    On the client node, make requests to:
+
+    ```
+    http://127.0.0.1:8080/p2p/$SERVER_ID/http/$FORWARDED_PATH
+    ```
+
+    Protocol names of the form `/x/$NAME/http` (where `$NAME` contains no `/`) are also supported.
+
+    **Caveats:** Depends on ipfs p2p graduating from experimental status. Subdomain gateway integration is not yet implemented.
+  </Accordion>
+
+  <Accordion title="FUSE">
+    **State:** Experimental on some platforms.
+
+    FUSE makes it possible to mount `/ipfs`, `/ipns`, and `/mfs` namespaces in your operating system, allowing arbitrary applications to access IPFS content using standard filesystem operations.
+
+    **How to enable:**
+
+    See the [FUSE mounts guide](/guides/fuse-mounts) for platform-specific setup instructions.
+
+    **Caveats:** Support varies by platform. Linux is best supported; macOS requires additional userspace tools.
+  </Accordion>
+
+  <Accordion title="Plugins">
+    **State:** Experimental.
+    Introduced in Kubo 0.4.11.
+
+    Plugins allow adding functionality to Kubo without recompiling the daemon. This covers the full plugin system including IPLD, Datastore, Daemon, and fx plugin types.
+
+    **How to enable:**
+
+    See the [plugins guide](/extending/plugins) for installation and authoring instructions.
+
+    **Caveats:** External plugins (`.so` files) are only supported on Linux and macOS. A reliable cross-platform distribution mechanism is still under development.
+  </Accordion>
+
+  <Accordion title="Directory sharding / HAMT">
+    **State:** Replaced by autosharding.
+
+    The `Experimental.ShardingEnabled` config field is no longer used. Remove it from your config if present.
+
+    Kubo now automatically shards directories when a directory block exceeds 256 KB, ensuring all blocks remain small enough to exchange with other peers. This happens transparently — no configuration is needed.
+  </Accordion>
+
+  <Accordion title="IPNS PubSub">
+    **State:** Experimental, default-disabled.
+    Introduced in Kubo 0.4.14; improved in 0.5.0 and 0.11.0.
+
+    Uses pubsub to publish and resolve IPNS records in real time, enabling near-instant IPNS resolution after the first lookup.
+
+    When enabled:
+    - Publishers push records to a name-specific pubsub topic in addition to the DHT.
+    - Resolvers subscribe to the topic on first resolution and receive subsequent updates through pubsub without hitting the DHT again.
+
+    Both publisher and resolver nodes must have this feature enabled for it to work effectively.
+
+    **How to enable:**
+
+    ```bash
+    ipfs config --json Ipns.UsePubsub true
+    ```
+
+    Or pass the flag at daemon startup (overrides the config value):
+
+    ```bash
+    ipfs daemon --enable-namesys-pubsub
+    ```
+
+    **Caveats:** This feature implicitly enables pubsub. Kubo 0.5.0 changed the DHT key used for peer discovery, making 0.5+ nodes and 0.4 nodes unable to find each other via DHT for this feature.
+  </Accordion>
+
+  <Accordion title="AutoRelay">
+    **State:** Experimental, disabled by default.
+    Circuit Relay v1 introduced in 0.4.19; v2 introduced in 0.11.0 (v1 deprecated).
+
+    Automatically discovers relay nodes and advertises relay addresses when your node is behind a NAT that cannot be traversed by other means.
+
+    **How to enable:**
+
+    ```bash
+    ipfs config --json Swarm.RelayClient.Enabled true
+    ```
+
+    **Caveats:** AutoRelay does not yet automatically activate when AutoNAT detects an impenetrable NAT — you must enable it manually.
+  </Accordion>
+
+  <Accordion title="Strategic providing">
+    **State:** Removed in Kubo v0.35.
+
+    `Experimental.StrategicProviding` has been removed. Use the stable replacements instead:
+    - [`Provide.Enabled`](https://github.com/ipfs/kubo/blob/master/docs/config.md#provideenabled)
+    - [`Provide.Strategy`](https://github.com/ipfs/kubo/blob/master/docs/config.md#providestrategy)
+  </Accordion>
+
+  <Accordion title="Graphsync">
+    **State:** Removed. No plans to reintegrate.
+
+    Graphsync has been removed from Kubo. For use cases that previously relied on it, consider [HTTP Gateway over Libp2p](#http-gateway-over-libp2p), which supports basic wildcard CAR streams and is easier to use for UnixFS content.
+
+    See [kubo#9747](https://github.com/ipfs/kubo/pull/9747) for background.
+  </Accordion>
+
+  <Accordion title="Noise">
+    **State:** Stable, enabled by default.
+
+    The [Noise](https://github.com/libp2p/specs/tree/master/noise) libp2p transport is based on the [Noise Protocol Framework](https://noiseprotocol.org/noise.html). TLS remains the default transport in Kubo, but Noise is the designated interoperability transport between different IPFS and libp2p implementations because it is simpler to implement.
+
+    No configuration is required — Noise is active by default.
+  </Accordion>
+
+  <Accordion title="Optimistic provide">
+    **State:** Experimental, disabled by default.
+    Introduced in Kubo 0.20.0.
+
+    Speeds up DHT provider record publishing by using a network size estimate to identify which peers are likely among the 20 closest to the target key. The client stores provider records with those peers optimistically and aborts the query early, rather than waiting for a full traversal. This yields speed improvements of 2x to over 10x compared to the classic approach.
+
+    **How to enable:**
+
+    ```bash
+    ipfs config --json Experimental.OptimisticProvide true
+    ```
+
+    To adjust the maximum number of in-flight background requests (default: 60):
+
+    ```bash
+    ipfs config --json Experimental.OptimisticProvideJobsPoolSize 120
+    ```
+
+    **Caveats:**
+    1. A network size estimate is required. It is calculated from routing table refresh queries and is only available after the daemon has been running for some time. The client falls back to the classic approach until an estimate is available.
+    2. The chosen peers may not be the actual 20 closest, though measurements show this has no meaningful impact on availability.
+    3. The operation returns after 15 of 20 provider records are stored; the remaining 5 are written asynchronously in the background.
+    4. If the job pool (default: 60) is exhausted, optimistic provide blocks until all 20 records are written — still roughly 2x faster than the classic client, but without the early-return speedup.
+  </Accordion>
+
+  <Accordion title="HTTP gateway over Libp2p">
+    **State:** Experimental, disabled by default.
+    Introduced in Kubo 0.23.0.
+
+    Serves a subset of the [IPFS HTTP Gateway](https://specs.ipfs.tech/http-gateways/) semantics over the libp2p `/http/1.1` protocol, enabling trustless gateway requests without a separate TCP listener.
+
+    Supported request types:
+    - `application/vnd.ipld.raw`
+    - `application/vnd.ipld.car`
+
+    Limitations:
+    - Only `/ipfs` resources are supported (no `/ipns`).
+    - Only data already local to the node is served (equivalent to `Gateway.NoFetch`).
+    - Deserialized responses are not supported.
+
+    **How to enable:**
+
+    ```bash
+    ipfs config --json Experimental.GatewayOverLibp2p true
+    ```
+
+    The gateway is discoverable via `.well-known/libp2p` as specified in the [http+libp2p specification](https://github.com/libp2p/specs/pull/508), mounted at the `/ipfs/gateway` protocol identifier.
+
+    **Caveats:** The mount point may change before this feature stabilises. Kubo does not yet automatically prefer HTTP transport when connecting to peers that have this feature enabled.
+  </Accordion>
+</AccordionGroup>

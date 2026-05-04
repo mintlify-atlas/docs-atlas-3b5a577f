@@ -1,0 +1,175 @@
+---
+title: "Pin content in Kubo to keep it available"
+description: "Understand how pinning works in Kubo, manage pins with CLI commands, and connect remote pinning services to keep content available."
+---
+
+IPFS nodes periodically run garbage collection to reclaim disk space by removing blocks that are not referenced. Pinning tells Kubo that specific content should be retained and never removed by garbage collection. If you add content to IPFS without pinning it, it may be deleted the next time `ipfs repo gc` runs.
+
+## Types of pins
+
+Kubo supports three pin types:
+
+| Type | Description |
+|---|---|
+| **Recursive** | Pins the target CID and all blocks reachable from it (the entire DAG). This is the default for `ipfs pin add`. |
+| **Direct** | Pins only the target CID block itself, not its children. |
+| **Indirect** | A block is indirectly pinned if it is a child of a recursively pinned root. Indirect pins are managed automatically. |
+
+Run `ipfs pin ls --type=all` to see all three types together.
+
+## Pin workflow
+
+<Steps>
+  <Step title="Add content and pin it">
+    When you add a file, it is pinned recursively by default:
+
+    ```bash
+    ipfs add --cid-version 1 myfile.txt
+    ```
+
+    To pin an existing CID (e.g., content already on the network):
+
+    ```bash
+    ipfs pin add bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+    ```
+
+    Use `--progress` to watch retrieval progress for large DAGs:
+
+    ```bash
+    ipfs pin add --progress bafybei...
+    ```
+  </Step>
+
+  <Step title="Verify your pins">
+    List all recursive pins (the most common type):
+
+    ```bash
+    ipfs pin ls --type=recursive
+    ```
+
+    List all pins of all types:
+
+    ```bash
+    ipfs pin ls --type=all
+    ```
+
+    Check whether a specific CID is pinned:
+
+    ```bash
+    ipfs pin ls bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+    ```
+  </Step>
+
+  <Step title="Remove a pin">
+    To unpin content (making it eligible for garbage collection):
+
+    ```bash
+    ipfs pin rm bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+    ```
+
+    This does not immediately delete the blocks — it only marks them as unpinned. Run garbage collection to actually free the space.
+  </Step>
+
+  <Step title="Reclaim disk space">
+    Run garbage collection to remove all unpinned blocks:
+
+    ```bash
+    ipfs repo gc
+    ```
+
+    To see how much space the repo is currently using:
+
+    ```bash
+    ipfs repo stat
+    ```
+  </Step>
+</Steps>
+
+## Remote pinning services
+
+Kubo supports the [IPFS Remote Pinning API](https://ipfs.github.io/pinning-services-api-spec/) for delegating pin storage to third-party services (e.g., Pinata, web3.storage, Filebase). This keeps your content available even when your local node is offline.
+
+### Add a remote service
+
+```bash
+ipfs pin remote service add <service-name> <endpoint-url> <api-key>
+```
+
+For example, with Pinata:
+
+```bash
+ipfs pin remote service add pinata https://api.pinata.cloud/psa YOUR_JWT_TOKEN
+```
+
+### List configured services
+
+```bash
+ipfs pin remote service ls
+```
+
+### Pin to a remote service
+
+```bash
+ipfs pin remote add --service=pinata --name="my-file" bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+```
+
+### List remote pins
+
+```bash
+ipfs pin remote ls --service=pinata
+```
+
+### Remove a remote pin
+
+```bash
+ipfs pin remote rm --service=pinata --cid=bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi
+```
+
+## Configuring remote services in config
+
+Remote pinning services can also be configured directly in `~/.ipfs/config` under `Pinning.RemoteServices`:
+
+```json
+{
+  "Pinning": {
+    "RemoteServices": {
+      "pinata": {
+        "API": {
+          "Endpoint": "https://api.pinata.cloud/psa",
+          "Key": "YOUR_JWT_TOKEN"
+        },
+        "Policies": {
+          "MFS": {
+            "Enabled": false,
+            "PinName": "",
+            "RepinInterval": "5m"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+The `Policies.MFS` section lets you automatically keep the root of your [Mutable File System (MFS)](https://docs.ipfs.tech/concepts/glossary/#mfs) pinned to the remote service on a schedule. Set `Enabled: true` and configure `RepinInterval` to control how frequently the MFS root is re-pinned.
+
+<Note>
+The `Key` field in `Pinning.RemoteServices` is stored in plaintext in your config file. Protect your config file with appropriate filesystem permissions (`chmod 600 ~/.ipfs/config`).
+</Note>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="CLI pin reference" icon="terminal" href="/reference/cli-pin">
+    Full reference for all ipfs pin subcommands and flags.
+  </Card>
+  <Card title="CLI files reference" icon="file" href="/reference/cli-files">
+    Manage files in the Mutable File System (MFS).
+  </Card>
+  <Card title="Operations: resource management" icon="gauge" href="/operations/resource-management">
+    Configure datastore limits and garbage collection policies.
+  </Card>
+  <Card title="Content addressing" icon="fingerprint" href="/concepts/content-addressing">
+    Understand CIDs and how content-addressed storage works.
+  </Card>
+</CardGroup>
